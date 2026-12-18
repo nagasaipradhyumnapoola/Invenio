@@ -50,13 +50,13 @@ class DomainScoutNode(BaseNode):
         mode = "pair" if parsed_b else "auto"
 
         papers_a = await self.researcher.fetch_corpus(domain_a, limit=16)
-        _, candidates = await self.scout.discover_candidates(domain_a, papers_a, top_k=5)
+        _, candidates, swanson_bridges = await self.scout.discover_candidates(domain_a, papers_a, top_k=5)
 
         if parsed_b:
             chosen_b = parsed_b
             msg = (
                 f"Paired distant domains: '{domain_a}' ↔ '{chosen_b}'. "
-                f"Also spotted {len(candidates)} related candidate fields."
+                f"Also spotted {len(candidates)} atlas candidates and {len(swanson_bridges)} open-world Swanson pivots."
             )
         elif auto_discover and candidates:
             chosen_b = candidates[0].domain
@@ -65,6 +65,9 @@ class DomainScoutNode(BaseNode):
                 f"Auto-discovered distant domain '{chosen_b}' for '{domain_a}' "
                 f"(shared: {top_mechs}; {candidates[0].existing_intersection_count:,} existing joint papers)."
             )
+        elif swanson_bridges:
+            chosen_b = swanson_bridges[0].target_field
+            msg = f"Swanson ABC pivot discovered '{chosen_b}' via '{swanson_bridges[0].b_term}'."
         else:
             chosen_b = "statistical physics"
             msg = f"Defaulted to distant comparison domain '{chosen_b}' for '{domain_a}'."
@@ -76,6 +79,7 @@ class DomainScoutNode(BaseNode):
                 "domain_b": chosen_b,
                 "papers_a_initial": papers_a,
                 "candidate_domains": candidates,
+                "swanson_bridges": swanson_bridges,
             },
             0.94,
             msg,
@@ -92,7 +96,7 @@ class ResearchSearchNode(BaseNode):
         domain_b = state["domain_b"]
         pre_a = state.get("papers_a_initial")
 
-        papers_a, papers_b, inter_papers, count_a, count_b, count_inter = await self.researcher.fetch_pair(
+        papers_a, papers_b, inter_papers, count_a, count_b, count_inter, trend = await self.researcher.fetch_pair(
             domain_a=domain_a,
             domain_b=domain_b,
             limit_per_domain=16,
@@ -120,6 +124,7 @@ class ResearchSearchNode(BaseNode):
                 "count_a": count_a,
                 "count_b": count_b,
                 "intersection_count": count_inter,
+                "intersection_trend": trend,
             },
             0.95,
             (

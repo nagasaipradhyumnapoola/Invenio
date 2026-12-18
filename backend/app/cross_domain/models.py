@@ -122,16 +122,61 @@ class NamedCluster(BaseModel):
     paper_ids: List[str] = Field(default_factory=list)
 
 
+class YearTrendPoint(BaseModel):
+    year: int
+    count: int
+
+
+class SharedCitation(BaseModel):
+    work_id: str
+    title: str
+    year: Optional[int] = None
+    citation_count: int = 0
+    url: str = ""
+    cited_by_a: List[str] = Field(default_factory=list)
+    cited_by_b: List[str] = Field(default_factory=list)
+
+
+class RosettaRow(BaseModel):
+    mechanism: str
+    concept_a: str
+    concept_b: str
+    analogy_mapping: str
+    where_it_breaks: str
+
+
+class SkepticVerdict(BaseModel):
+    verdict: Literal["Strong Isomorphism", "Promising — Needs Test", "Weak Metaphor"]
+    rigor_score: float
+    critiques: List[str] = Field(default_factory=list)
+    strengths: List[str] = Field(default_factory=list)
+    required_validations: List[str] = Field(default_factory=list)
+    llm_powered: bool = False
+
+
+class SwansonBridge(BaseModel):
+    b_term: str
+    target_field: str
+    target_paper_title: str
+    target_paper_url: str = ""
+    target_paper_year: Optional[int] = None
+    rationale: str
+
+
 class CrossDomainDiscoveryResult(BaseModel):
     query: str
     mode: Literal["pair", "auto"]
     domain_a: str
     domain_b: str
+    max_year: Optional[int] = None
     candidate_domains: List[CandidateDomainScore] = Field(default_factory=list)
+    swanson_bridges: List[SwansonBridge] = Field(default_factory=list)
     papers_a: List[Paper] = Field(default_factory=list)
     papers_b: List[Paper] = Field(default_factory=list)
     intersection_papers: List[Paper] = Field(default_factory=list)
     intersection_count: int = 0
+    intersection_trend: List[YearTrendPoint] = Field(default_factory=list)
+    shared_citations: List[SharedCitation] = Field(default_factory=list)
     domain_a_signature: DomainSignature
     domain_b_signature: DomainSignature
     domain_distance: float
@@ -140,6 +185,8 @@ class CrossDomainDiscoveryResult(BaseModel):
     opportunity_score: float
     maturity_stage: Literal["white-space", "emerging", "active", "saturated"]
     mechanism_matches: List[MechanismMatch] = Field(default_factory=list)
+    rosetta_stone: List[RosettaRow] = Field(default_factory=list)
+    skeptic_verdict: Optional[SkepticVerdict] = None
     bridges: List[CrossDomainBridge] = Field(default_factory=list)
     limitation_method_pairs: List[LimitationMethodPair] = Field(default_factory=list)
     clusters: List[NamedCluster] = Field(default_factory=list)
@@ -149,4 +196,5 @@ class CrossDomainDiscoveryResult(BaseModel):
     opportunities: List[CrossDomainOpportunity] = Field(default_factory=list)
     graph_nodes: List[GraphNode] = Field(default_factory=list)
     graph_edges: List[GraphEdge] = Field(default_factory=list)
+    llm_enhanced: bool = False
     summary_metrics: Dict[str, Any] = Field(default_factory=dict)

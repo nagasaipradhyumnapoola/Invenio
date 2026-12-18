@@ -17,8 +17,6 @@ dependencies = [
     "tenacity>=8.5.0",
     "python-dateutil>=2.9.0",
     "networkx>=3.2",
-    "scikit-learn>=1.4.0",
-    "numpy>=1.26.0",
 ]
 
 [tool.pytest.ini_options]

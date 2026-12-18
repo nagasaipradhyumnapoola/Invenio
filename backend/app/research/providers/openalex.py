@@ -115,7 +115,21 @@ class OpenAlexProvider(BaseProvider):
             
         # Keywords / Concepts
         concepts = [c.get("display_name") for c in data.get("concepts", []) if c.get("display_name")]
-        
+
+        # Referenced works for bibliographic coupling / shared foundational citations
+        referenced = [
+            rw.replace("https://openalex.org/", "")
+            for rw in (data.get("referenced_works") or [])
+            if isinstance(rw, str)
+        ][:40]
+
+        # Primary scholarly field (OpenAlex topics taxonomy)
+        primary_topic = data.get("primary_topic") or {}
+        field_obj = primary_topic.get("field") or {}
+        primary_field = field_obj.get("display_name") or (
+            concepts[0] if concepts else None
+        )
+
         return Paper(
             id=f"{self.name}:{clean_id}",
             provider_id=clean_id,
@@ -134,4 +148,6 @@ class OpenAlexProvider(BaseProvider):
             language=data.get("language"),
             published_at=published_at,
             updated_at=updated_at,
+            referenced_works=referenced,
+            primary_field=primary_field,
         )

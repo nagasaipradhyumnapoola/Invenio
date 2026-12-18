@@ -1,10 +1,70 @@
 import { create } from 'zustand'
 
+export interface SavedDiscoverySummary {
+  id: string
+  timestamp: string
+  query: string
+  domainA: string
+  domainB: string
+  maxYear: number | null
+  opportunityScore: number
+  maturityStage: string
+  verdict: string
+}
+
+interface SettingsPersisted {
+  llmProvider: 'none' | 'gemini' | 'openai'
+  llmApiKey: string
+  defaultMaxYear: number | null
+}
+
+const SETTINGS_KEY = 'invenio_settings_v1'
+const HISTORY_KEY = 'invenio_saved_sessions_v1'
+
+function loadSettings(): SettingsPersisted {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY)
+    if (raw) {
+      const p = JSON.parse(raw)
+      return {
+        llmProvider: p.llmProvider || 'none',
+        llmApiKey: p.llmApiKey || '',
+        defaultMaxYear: p.defaultMaxYear ? Number(p.defaultMaxYear) : null,
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { llmProvider: 'none', llmApiKey: '', defaultMaxYear: null }
+}
+
+function loadHistory(): SavedDiscoverySummary[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY)
+    if (raw) return JSON.parse(raw)
+  } catch {
+    // ignore
+  }
+  return []
+}
+
+function saveHistory(items: SavedDiscoverySummary[]) {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(items.slice(0, 12)))
+  } catch {
+    // ignore
+  }
+}
+
 interface SessionState {
   activeSessionId: string | null
   query: string
   domainB: string
   autoDiscover: boolean
+  maxYear: number | null
+  llmProvider: 'none' | 'gemini' | 'openai'
+  llmApiKey: string
+  savedSessions: SavedDiscoverySummary[]
   packages: {
     researchPackage: any
     correlationPackage: any
@@ -15,11 +75,17 @@ interface SessionState {
   } | null
   activeInspectorNode: any | null
   plannerStatus: Record<string, string>
+  errorMessage: string | null
   setInspectorNode: (node: any) => void
   setPlannerStatus: (status: Record<string, string>) => void
   syncRunNodes: (nodes?: Array<{ type: string; label: string; status: string }>) => void
+  updateSettings: (next: Partial<SettingsPersisted>) => void
+  clearHistory: () => void
   hydrateFromRun: (runId: string) => Promise<void>
-  loadSession: (newQuery?: string, options?: { domainB?: string; autoDiscover?: boolean }) => Promise<void>
+  loadSession: (
+    newQuery?: string,
+    options?: { domainB?: string; autoDiscover?: boolean; maxYear?: number | null }
+  ) => Promise<void>
 }
 
 const DEFAULT_PLANNER_STATUS: Record<string, string> = {
@@ -28,21 +94,55 @@ const DEFAULT_PLANNER_STATUS: Record<string, string> = {
   AnalogyEngine: 'QUEUED',
   Evidence: 'QUEUED',
   Hypothesis: 'QUEUED',
-  Report: 'QUEUED',
+  SkepticCritic: 'QUEUED',
 }
+
+const initialSettings = loadSettings()
 
 export const useSessionStore = create<SessionState>((set, get) => ({
   activeSessionId: null,
   query: '',
   domainB: '',
   autoDiscover: true,
+  maxYear: initialSettings.defaultMaxYear,
+  llmProvider: initialSettings.llmProvider,
+  llmApiKey: initialSettings.llmApiKey,
+  savedSessions: loadHistory(),
   packages: null,
   activeInspectorNode: null,
   plannerStatus: { ...DEFAULT_PLANNER_STATUS },
+  errorMessage: null,
 
   setInspectorNode: (node) => set({ activeInspectorNode: node }),
 
   setPlannerStatus: (status) => set({ plannerStatus: status }),
+
+  updateSettings: (next) => {
+    const merged: SettingsPersisted = {
+      llmProvider: next.llmProvider ?? get().llmProvider,
+      llmApiKey: next.llmApiKey ?? get().llmApiKey,
+      defaultMaxYear: next.defaultMaxYear !== undefined ? next.defaultMaxYear : get().maxYear,
+    }
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
+    } catch {
+      // ignore
+    }
+    set({
+      llmProvider: merged.llmProvider,
+      llmApiKey: merged.llmApiKey,
+      maxYear: merged.defaultMaxYear,
+    })
+  },
+
+  clearHistory: () => {
+    try {
+      localStorage.removeItem(HISTORY_KEY)
+    } catch {
+      // ignore
+    }
+    set({ savedSessions: [] })
+  },
 
   syncRunNodes: (nodes) => {
     if (!nodes || !nodes.length) return
@@ -99,28 +199,35 @@ export const useSessionStore = create<SessionState>((set, get) => ({
 
     const domainB = options?.domainB !== undefined ? options.domainB : get().domainB
     const autoDiscover = options?.autoDiscover !== undefined ? options.autoDiscover : get().autoDiscover
+    const maxYear = options?.maxYear !== undefined ? options.maxYear : get().maxYear
+    const { llmProvider, llmApiKey } = get()
 
     set({
       query: q,
       domainB,
       autoDiscover,
+      maxYear,
       activeSessionId: null,
       packages: null,
+      errorMessage: null,
       plannerStatus: {
         DomainScout: 'RUNNING',
         Research: 'RUNNING',
         AnalogyEngine: 'QUEUED',
         Evidence: 'QUEUED',
         Hypothesis: 'QUEUED',
-        Report: 'QUEUED',
+        SkepticCritic: 'QUEUED',
       },
     })
 
     try {
       const { discoverCrossDomain } = await import('../lib/api')
-      const cd = await discoverCrossDomain(q, domainB || undefined, autoDiscover)
+      const cd = await discoverCrossDomain(q, domainB || undefined, autoDiscover, {
+        maxYear,
+        llmProvider: llmProvider !== 'none' ? llmProvider : undefined,
+        llmApiKey: llmProvider !== 'none' && llmApiKey ? llmApiKey : undefined,
+      })
 
-      // Annotate papers with domain side metadata for PaperView & Research views
       const annotate = (items: any[] = [], side: string, label: string) =>
         items.map((p) => ({ ...p, domain_side: side, domain_label: label }))
       const allPapers = [
@@ -145,7 +252,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         .join('\n\n')
 
       const markdown = [
-        `# ${cd.domain_a} × ${cd.domain_b}`,
+        `# ${cd.domain_a} × ${cd.domain_b}${maxYear ? ` (≤ ${maxYear})` : ''}`,
         `## Executive Summary\n\nAnalyzed **${allPapers.length} real papers** across **${cd.domain_a}** (${(cd.papers_a || []).length}) and **${cd.domain_b}** (${(cd.papers_b || []).length}) with **${(cd.intersection_count || 0).toLocaleString()}** existing joint works indexed in OpenAlex (**${cd.maturity_stage}**).`,
         mechLines ? `## Shared Structural Mechanisms\n\n${mechLines}` : '',
         oppLines ? `## Novel Research Opportunities & Hypotheses\n\n${oppLines}` : '',
@@ -153,8 +260,29 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         .filter(Boolean)
         .join('\n\n')
 
+      const sessionId = `cd-${Date.now()}`
+      const summaryEntry: SavedDiscoverySummary = {
+        id: sessionId,
+        timestamp: new Date().toISOString(),
+        query: q,
+        domainA: cd.domain_a,
+        domainB: cd.domain_b,
+        maxYear: maxYear ?? null,
+        opportunityScore: cd.opportunity_score || 0,
+        maturityStage: cd.maturity_stage || 'emerging',
+        verdict: cd.skeptic_verdict?.verdict || 'Promising — Needs Test',
+      }
+      const nextHistory = [
+        summaryEntry,
+        ...get().savedSessions.filter(
+          (s) => !(s.domainA === summaryEntry.domainA && s.domainB === summaryEntry.domainB && s.maxYear === summaryEntry.maxYear)
+        ),
+      ].slice(0, 12)
+      saveHistory(nextHistory)
+
       set({
-        activeSessionId: `cd-${Date.now()}`,
+        activeSessionId: sessionId,
+        savedSessions: nextHistory,
         packages: {
           reportPackage: { markdown_content: markdown },
           researchPackage: { papers: allPapers },
@@ -180,12 +308,13 @@ export const useSessionStore = create<SessionState>((set, get) => ({
           AnalogyEngine: 'COMPLETED',
           Evidence: 'COMPLETED',
           Hypothesis: 'COMPLETED',
-          Report: 'COMPLETED',
+          SkepticCritic: 'COMPLETED',
         },
       })
-    } catch (error) {
+    } catch (error: any) {
       console.error('Cross-domain discovery failed', error)
       set({
+        errorMessage: error?.message || 'Discovery failed. Check backend connectivity.',
         plannerStatus: Object.fromEntries(
           Object.keys(DEFAULT_PLANNER_STATUS).map((k) => [k, 'FAILED'])
         ),

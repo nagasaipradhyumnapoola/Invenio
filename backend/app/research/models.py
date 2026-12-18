@@ -50,3 +50,6 @@ class Paper(BaseModel):
     # Added to store the exact provider ID before the '{source}:' prefix is added
     # Useful for debugging/linking.
     provider_id: str | None = None
+    # Cross-domain structural metadata (populated primarily by OpenAlex)
+    referenced_works: list[str] = Field(default_factory=list)
+    primary_field: str | None = None

@@ -67,7 +67,8 @@ export async function startWorkflow(
 export async function discoverCrossDomain(
   query: string,
   domainB?: string,
-  autoDiscover: boolean = true
+  autoDiscover: boolean = true,
+  extras?: { maxYear?: number | null; llmProvider?: string; llmApiKey?: string }
 ): Promise<any> {
   const url = `${API_BASE_URL}${API_PREFIX}/correlation/cross-domain`
   const response = await fetch(url, {
@@ -77,12 +78,29 @@ export async function discoverCrossDomain(
       query,
       domain_b: domainB?.trim() || null,
       auto_discover: autoDiscover,
+      max_year: extras?.maxYear || null,
+      llm_provider: extras?.llmProvider || null,
+      llm_api_key: extras?.llmApiKey || null,
     }),
   })
   if (!response.ok) {
     const errorData = await response.json().catch(() => null)
     throw new Error(errorData?.detail || `API error: ${response.status}`)
   }
+  return response.json()
+}
+
+export async function searchDatasets(query: string, limit: number = 12): Promise<any> {
+  const params = new URLSearchParams({ query, limit: String(limit) })
+  const response = await fetch(`${API_BASE_URL}${API_PREFIX}/research/datasets?${params.toString()}`)
+  if (!response.ok) throw new Error(`API error: ${response.status}`)
+  return response.json()
+}
+
+export async function searchRepositories(query: string, limit: number = 12): Promise<any> {
+  const params = new URLSearchParams({ query, limit: String(limit) })
+  const response = await fetch(`${API_BASE_URL}${API_PREFIX}/research/repositories?${params.toString()}`)
+  if (!response.ok) throw new Error(`API error: ${response.status}`)
   return response.json()
 }
 

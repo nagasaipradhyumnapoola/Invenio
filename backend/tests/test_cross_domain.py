@@ -138,6 +138,50 @@ def test_analogy_evidence_and_hypothesis_pipeline():
     assert opps[0].supporting_papers_b
 
 
+def test_pure_python_tfidf_rosetta_and_skeptic():
+    from app.cross_domain.critic import build_deterministic_rosetta, evaluate_skeptic_deterministic
+    from app.cross_domain.models import MechanismMatch
+    from app.cross_domain.text_math import TTLCache, compute_tfidf_vectors, simple_cluster_docs, sparse_cosine
+
+    vecs = compute_tfidf_vectors([
+        "synaptic plasticity adaptive learning cortical neurons",
+        "weight update gradient adaptive learning neural network",
+        "coral reef thermal bleaching ocean acidification",
+    ])
+    assert len(vecs) == 3
+    assert sparse_cosine(vecs[0], vecs[1]) > sparse_cosine(vecs[0], vecs[2])
+    labels, terms = simple_cluster_docs(vecs, k=2)
+    assert len(labels) == 3 and len(terms) == 2
+
+    cache = TTLCache(ttl_seconds=60)
+    cache.set("k", 42)
+    assert cache.get("k") == 42
+
+    mm = [
+        MechanismMatch(
+            mechanism_id="adaptive_plasticity",
+            label="Adaptive Plasticity & Learning",
+            description="Systems that adjust internal weights from error signals.",
+            domain_a_score=0.7,
+            domain_b_score=0.8,
+            bridge_strength=0.75,
+            matched_terms_a=["synaptic", "plasticity"],
+            matched_terms_b=["gradient descent", "weight update"],
+            paper_a_ids=["p1", "p2"],
+            paper_b_ids=["p3", "p4"],
+        )
+    ]
+    rosetta = build_deterministic_rosetta("neuroscience", "machine learning", mm)
+    assert len(rosetta) == 1
+    assert rosetta[0].where_it_breaks
+
+    verdict = evaluate_skeptic_deterministic(
+        "neuroscience", "machine learning", 0.9, 0.7, 100, "white-space", mm, [], [], [], []
+    )
+    assert verdict.verdict in ("Strong Isomorphism", "Promising — Needs Test", "Weak Metaphor")
+    assert 0.0 <= verdict.rigor_score <= 1.0
+
+
 def test_bibtex_export_contains_real_entries():
     ws = WorkspaceSession(
         run_id="run-1",

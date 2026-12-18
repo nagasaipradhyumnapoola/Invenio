@@ -17,6 +17,9 @@ class CrossDomainRequest(BaseModel):
     domain_b: Optional[str] = Field(None, description="Optional distant Domain B to correlate with")
     auto_discover: bool = Field(True, description="When domain_b is omitted, auto-discover the best distant domain")
     limit_per_domain: int = Field(16, ge=4, le=30)
+    max_year: Optional[int] = Field(None, ge=1950, le=2030, description="Optional Time-Travel backtest cutoff year")
+    llm_provider: Optional[str] = Field(None, description="Optional LLM provider: 'gemini' or 'openai'")
+    llm_api_key: Optional[str] = Field(None, description="Optional user-supplied API key for Rosetta Stone & Skeptic enhancement")
 
 
 def get_correlation_service() -> CorrelationService:
@@ -30,9 +33,10 @@ def get_research_service() -> ResearchService:
 @router.post("/cross-domain", response_model=CrossDomainDiscoveryResult)
 async def discover_cross_domain(request: CrossDomainRequest) -> CrossDomainDiscoveryResult:
     """
-    Runs the full multi-agent cross-domain discovery pipeline:
-    Domain Scout -> Multi-Domain Research (A, B, A∩B) -> Analogy & Mechanism Correlation
-    -> Evidence & Limitation-Method Matching -> Hypothesis Synthesis.
+    Runs the full 6-agent cross-domain discovery pipeline:
+    Domain Scout (Atlas + Swanson ABC) -> Multi-Domain Research (A, B, A∩B + Trend)
+    -> Bibliographic Coupling -> Structural Analogy -> Evidence & Limitation-Method Matching
+    -> Hypothesis Synthesis -> Rosetta Stone & Skeptic Critic (optional LLM upgrade).
     """
     try:
         orchestrator = CrossDomainOrchestrator()
@@ -41,6 +45,9 @@ async def discover_cross_domain(request: CrossDomainRequest) -> CrossDomainDisco
             domain_b=request.domain_b,
             auto_discover=request.auto_discover,
             limit_per_domain=request.limit_per_domain,
+            max_year=request.max_year,
+            llm_provider=request.llm_provider,
+            llm_api_key=request.llm_api_key,
         )
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
