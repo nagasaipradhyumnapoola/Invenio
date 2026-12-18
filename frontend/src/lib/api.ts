@@ -75,7 +75,7 @@ export async function exploreTopicStream(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       topic,
-      max_results: extras?.maxResults ?? 5,
+      max_results: extras?.maxResults ?? 0,
       max_year: extras?.maxYear || null,
       llm_provider: extras?.llmProvider || null,
       llm_api_key: extras?.llmApiKey || null,
@@ -133,7 +133,7 @@ export async function exploreTopic(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       topic,
-      max_results: extras?.maxResults ?? 5,
+      max_results: extras?.maxResults ?? 0,
       max_year: extras?.maxYear || null,
       llm_provider: extras?.llmProvider || null,
       llm_api_key: extras?.llmApiKey || null,

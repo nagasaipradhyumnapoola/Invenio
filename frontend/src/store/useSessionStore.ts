@@ -189,7 +189,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const radar = await exploreTopicStream(
         topic,
         {
-          maxResults: 5,
+          maxResults: 0, // 0 = unlimited — return ALL strong verified possibilities!
           maxYear,
           llmProvider: llmProvider !== 'none' ? llmProvider : undefined,
           llmApiKey: llmProvider !== 'none' && llmApiKey ? llmApiKey : undefined,

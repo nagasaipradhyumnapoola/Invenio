@@ -114,11 +114,11 @@ MECHANISMS: Dict[str, Dict] = {
         "label": "Self/Non-Self Anomaly Detection",
         "description": "Distinguishing benign patterns from novel threats and mounting targeted responses.",
         "terms": [
-            "immune", "immunity", "antibody", "antigen", "pathogen", "anomaly",
-            "outlier", "intrusion", "detection", "threat", "defense", "defence",
-            "adversarial", "tolerance", "recognition", "memory cell", "vaccination",
-            "t-cell", "innate", "adaptive immune", "signature", "quarantine",
-            "fraud", "fault detection", "self-healing", "cybersecurity",
+            "immune", "immunity", "antibody", "antigen", "pathogen", "anomaly detection",
+            "intrusion detection", "outlier detection", "self/non-self", "self-nonself",
+            "adversarial attack", "immune memory", "vaccination", "t-cell", "b-cell",
+            "innate immune", "adaptive immune", "quarantine", "fraud detection",
+            "cybersecurity", "autoimmune", "threat response", "immunology",
         ],
     },
     "diffusion_transport": {
@@ -339,13 +339,22 @@ DOMAIN_GROUPS: Dict[str, str] = {
 
 
 def infer_domain_group(domain: str) -> str:
+    from app.cross_domain.atlas_expanded import EXPANDED_ATLAS, EXTRA_DOMAIN_GROUPS
+
     d = domain.lower()
-    for entry in DOMAIN_ATLAS:
-        if entry["domain"] == d or entry["domain"] in d or d in entry["domain"]:
-            return entry["group"]
+    # Check specific multi-word keywords first so e.g. "solid-state batteries" matches "energy"
+    for prefix, group in EXTRA_DOMAIN_GROUPS.items():
+        if prefix in d:
+            return group
     for prefix, group in DOMAIN_GROUPS.items():
         if prefix in d:
             return group
+    for entry in EXPANDED_ATLAS:
+        if entry["domain"] == d or entry["domain"] in d or d in entry["domain"]:
+            return entry["group"]
+    for entry in DOMAIN_ATLAS:
+        if entry["domain"] == d or entry["domain"] in d or d in entry["domain"]:
+            return entry["group"]
     return "general"
 
 

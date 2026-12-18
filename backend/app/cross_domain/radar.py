@@ -32,9 +32,9 @@ from app.cross_domain.agents import (
     fetch_intersection_trend,
     find_shared_citations,
 )
+from app.cross_domain.atlas_expanded import EXPANDED_ATLAS, THINKING_LENSES
 from app.cross_domain.critic import build_deterministic_rosetta, evaluate_skeptic_deterministic
 from app.cross_domain.mechanisms import (
-    DOMAIN_ATLAS,
     MECHANISMS,
     infer_domain_group,
     score_text_mechanisms,
@@ -58,6 +58,7 @@ from app.cross_domain.rules import (
 )
 from app.cross_domain.text_math import compute_tfidf_vectors, sparse_cosine
 from app.cross_domain.web_search import (
+    fetch_wikipedia_links,
     fetch_wikipedia_summary,
     guided_multi_source_search,
 )
@@ -100,7 +101,9 @@ class PossibilityCard(BaseModel):
     id: str
     target_domain: str
     discipline_group: str
-    source_channel: Literal["guided", "atlas", "swanson_abc"]
+    lens: str = "mechanism"
+    lens_label: str = "Mechanism Analogy"
+    source_channel: Literal["guided", "atlas", "swanson_abc", "wikipedia_link"]
     search_query_used: str = ""
     emergent_topic_name: str
     headline: str
@@ -153,23 +156,25 @@ def _select_guided_diverse_targets(
     seed_topic: str,
     sig_seed: DomainSignature,
     swanson_pivots: List[SwansonBridge],
-    max_results: int = 5,
+    wiki_links: Optional[List[str]] = None,
+    max_results: int = 0,
 ) -> List[Dict[str, str]]:
     """
-    Plan up to `max_results + 2` maximally diverse targets (extra buffer so we can
-    safely prune weak hits while still returning `max_results` strong cards!).
-    Strictly enforces max 1 target per discipline group and never the seed's own group.
+    Multi-lens candidate planner (NO artificial 5-result cap!):
+    When max_results <= 0, gathers up to 14 strong, diverse candidates across
+    ALL 5 thinking lenses (mechanism, math_iso, biomimicry, open_web, problem_fix).
+    Never returns the seed topic's own discipline group.
     """
     seed_low = seed_topic.lower()
     seed_group = infer_domain_group(seed_topic)
     seed_fields_low = {f.lower() for f in sig_seed.top_fields}
     seed_tokens = set(re.findall(r"[a-zA-Z]{3,}", seed_low))
     mechs_seed = sig_seed.mechanism_scores
-    top_seed_mids = [m for m, _ in sorted(mechs_seed.items(), key=lambda x: x[1], reverse=True)[:4]]
+    top_seed_mids = [m for m, _ in sorted(mechs_seed.items(), key=lambda x: x[1], reverse=True)[:6]]
 
     pool: List[Dict[str, Any]] = []
 
-    # 1. High-precision guided priors (still searched live & verified against real papers!)
+    # 1. Guided high-precision priors (still searched live!)
     for t_domain, anchor in get_guided_targets(seed_topic):
         t_group = infer_domain_group(t_domain)
         if t_group == seed_group and seed_group != "general":
@@ -178,11 +183,12 @@ def _select_guided_diverse_targets(
             "domain": t_domain,
             "group": t_group if t_group != "general" else f"guided_{t_domain[:10]}",
             "channel": "guided",
+            "lens": "mechanism",
             "anchor": anchor,
-            "priority": 1.30,
+            "priority": 1.40,
         })
 
-    # 2. Open-world Swanson ABC pivots (real OpenAlex fields outside seed's field)
+    # 2. Open-world Swanson ABC pivots
     for sw in swanson_pivots:
         tf = sw.target_field.strip()
         if not tf or tf.lower() in seed_fields_low or tf.lower() in seed_low:
@@ -194,15 +200,43 @@ def _select_guided_diverse_targets(
             "domain": tf.lower(),
             "group": tf_group if tf_group != "general" else f"sw_{tf.lower()[:10]}",
             "channel": "swanson_abc",
+            "lens": "open_web",
             "anchor": sw.b_term,
-            "priority": 1.15,
+            "priority": 1.25,
         })
 
-    # 3. Atlas targets paired with a specific mechanism-guided search anchor
-    for entry in DOMAIN_ATLAS:
+    # 3. Open-web Wikipedia related/outgoing concepts (balanced cap so open_web enriches without flooding)
+    wiki_added = 0
+    for lk in (wiki_links or []):
+        if wiki_added >= 4:
+            break
+        lk_low = lk.lower().strip()
+        if lk_low in seed_low or seed_low in lk_low or "(" in lk_low:
+            continue
+        lk_group = infer_domain_group(lk_low)
+        if lk_group == seed_group and seed_group != "general":
+            continue
+        if len(lk_low.split()) > 4:
+            continue
+        if lk_group == "general":
+            lk_group = f"web_{lk_low.split()[0][:10]}"
+        anchor = MECHANISM_SEARCH_ANCHORS.get(top_seed_mids[0], "") if top_seed_mids else ""
+        pool.append({
+            "domain": lk_low,
+            "group": lk_group,
+            "channel": "wikipedia_link",
+            "lens": "open_web",
+            "anchor": anchor,
+            "priority": 1.02 - (wiki_added * 0.03),
+        })
+        wiki_added += 1
+
+    # 4. Expanded 54-domain multi-lens atlas
+    for entry in EXPANDED_ATLAS:
         dname = entry["domain"]
         dlow = dname.lower()
         dgroup = entry["group"]
+        dlens = entry.get("lens", "mechanism")
         if dlow in seed_low or seed_low in dlow:
             continue
         if dgroup == seed_group and seed_group != "general":
@@ -213,39 +247,53 @@ def _select_guided_diverse_targets(
 
         cand_mechs = set(entry["mechanisms"])
         shared = [m for m in top_seed_mids if m in cand_mechs]
-        if not shared:
+        if not shared and mechs_seed:
             continue
-        best_mid = shared[0]
-        anchor = MECHANISM_SEARCH_ANCHORS.get(best_mid, "")
-        analogy = sum(mechs_seed.get(m, 0) for m in shared) / max(1.0, min(len(cand_mechs), 3))
+        if shared:
+            best_mid = shared[0]
+            anchor = MECHANISM_SEARCH_ANCHORS.get(best_mid, "")
+            analogy = sum(mechs_seed.get(m, 0) for m in shared) / max(1.0, min(len(cand_mechs), 3))
+            prio = min(1.05, analogy) + 0.10 * len(shared)
+        else:
+            # Fallback for sparse abstracts: still explore diverse lenses
+            anchor = ""
+            prio = 0.35
         pool.append({
             "domain": dname,
             "group": dgroup,
             "channel": "atlas",
+            "lens": dlens,
             "anchor": anchor,
-            "priority": min(1.0, analogy) + 0.12 * len(shared),
+            "priority": prio,
         })
 
     pool.sort(key=lambda c: c["priority"], reverse=True)
 
-    # Strictly enforce max 1 per discipline group (allow up to max_results + 2 for pruning buffer)
+    # Smart multi-lens diversity: first pass picks 1 per discipline group,
+    # second pass fills remaining slots (up to cap) from distinct domains so
+    # unlimited mode returns 10-14+ rich multi-lens possibilities!
+    target_cap = 18 if max_results <= 0 else min(25, max_results + 3)
     picked: List[Dict[str, str]] = []
-    used_groups: Set[str] = set()
+    group_counts: Dict[str, int] = {}
     used_domains: Set[str] = set()
-    cap = max_results + 2
-    for c in pool:
-        if c["group"] in used_groups or c["domain"] in used_domains:
-            continue
-        used_groups.add(c["group"])
-        used_domains.add(c["domain"])
-        picked.append({
-            "domain": c["domain"],
-            "group": c["group"],
-            "channel": c["channel"],
-            "anchor": c["anchor"],
-        })
-        if len(picked) >= cap:
-            break
+
+    for max_per_group in (1, 2):
+        for c in pool:
+            if len(picked) >= target_cap:
+                break
+            if c["domain"] in used_domains:
+                continue
+            if group_counts.get(c["group"], 0) >= max_per_group:
+                continue
+            used_domains.add(c["domain"])
+            group_counts[c["group"]] = group_counts.get(c["group"], 0) + 1
+            picked.append({
+                "domain": c["domain"],
+                "group": c["group"],
+                "channel": c["channel"],
+                "lens": c.get("lens", "mechanism"),
+                "anchor": c["anchor"],
+            })
 
     return picked
 
@@ -342,7 +390,7 @@ class InterdisciplinaryRadar:
     async def explore_stream(
         self,
         topic: str,
-        max_results: int = 5,
+        max_results: int = 0,
         max_year: Optional[int] = None,
         llm_provider: Optional[str] = None,
         llm_api_key: Optional[str] = None,
@@ -402,24 +450,36 @@ class InterdisciplinaryRadar:
             )
         )
 
-        # ── STEP 2: Plan Guided Cross-Domain Searches ──────────────
+        # ── STEP 2: Plan Guided Cross-Domain Searches (5 Lenses) ───
         t1 = time.time()
-        yield ("step", ChainStepEvent(step_id="plan_search", title="Planning guided cross-domain searches", status="running"))
+        yield ("step", ChainStepEvent(step_id="plan_search", title="Planning multi-lens cross-domain searches", status="running"))
 
-        swanson_pivots = await self.scout.discover_swanson_bridges(seed, sig_seed, max_year=max_year, limit=4)
-        targets = _select_guided_diverse_targets(seed, sig_seed, swanson_pivots, max_results=max_results)
+        swanson_res, wiki_links_res = await asyncio.gather(
+            self.scout.discover_swanson_bridges(seed, sig_seed, max_year=max_year, limit=5),
+            fetch_wikipedia_links(seed, limit=12),
+            return_exceptions=True,
+        )
+        swanson_pivots = swanson_res if isinstance(swanson_res, list) else []
+        wiki_links = wiki_links_res if isinstance(wiki_links_res, list) else []
+        targets = _select_guided_diverse_targets(
+            seed, sig_seed, swanson_pivots, wiki_links=wiki_links, max_results=max_results
+        )
 
+        lens_counts: Dict[str, int] = {}
+        for t in targets:
+            lens_counts[t.get("lens", "mechanism")] = lens_counts.get(t.get("lens", "mechanism"), 0) + 1
+        lens_summary = ", ".join(f"{THINKING_LENSES.get(k, {}).get('label', k)} ({v})" for k, v in lens_counts.items())
         step2_details = [
-            f"{t['domain'].title()} [{t['group'].replace('_', ' ')}] — query: \"{t['domain']} {t['anchor'][:35]}\" ({t['channel']})"
+            f"[{THINKING_LENSES.get(t.get('lens', 'mechanism'), {}).get('label', t.get('lens'))}] {t['domain'].title()} ({t['channel']}) — \"{t['domain']} {t['anchor'][:30]}\""
             for t in targets
         ]
         yield emit_done(
             ChainStepEvent(
                 step_id="plan_search",
-                title="Planning guided cross-domain searches",
+                title="Planning multi-lens cross-domain searches",
                 status="done",
-                summary=f"{len(targets)} diverse fields queued (max 1 per discipline)",
-                details=step2_details,
+                summary=f"{len(targets)} fields across {len(lens_counts)} lenses" + (f" · {len(wiki_links)} Wiki links" if wiki_links else ""),
+                details=[f"Lenses: {lens_summary}"] + step2_details,
                 duration_ms=int((time.time() - t1) * 1000),
             )
         )
@@ -428,7 +488,7 @@ class InterdisciplinaryRadar:
         t2 = time.time()
         yield ("step", ChainStepEvent(step_id="guided_search", title="Searching distant literatures & Wikipedia", status="running"))
 
-        sem = asyncio.Semaphore(3)
+        sem = asyncio.Semaphore(4)
         fetched_bundles: List[Dict[str, Any]] = []
 
         async def _fetch_target(tgt: Dict[str, str]) -> Optional[Dict[str, Any]]:
@@ -661,11 +721,14 @@ class InterdisciplinaryRadar:
 
             top_ta = top_m.matched_terms_a[:3] if top_m else []
             top_tb = top_m.matched_terms_b[:3] if top_m else []
+            lens_id = tgt.get("lens", "mechanism")
             candidate_cards.append(
                 PossibilityCard(
                     id=f"poss_{uuid.uuid4().hex[:8]}",
                     target_domain=td,
                     discipline_group=tgt["group"],
+                    lens=lens_id,
+                    lens_label=THINKING_LENSES.get(lens_id, {}).get("label", "Mechanism Analogy"),
                     source_channel=tgt["channel"],
                     search_query_used=bundle["query_used"],
                     emergent_topic_name=emergent_name,
@@ -700,7 +763,7 @@ class InterdisciplinaryRadar:
             )
 
         candidate_cards.sort(key=lambda c: c.opportunity_score, reverse=True)
-        cards = candidate_cards[:max_results]
+        cards = candidate_cards if max_results <= 0 else candidate_cards[:max_results]
 
         step4_details = [f"Kept {len(cards)} verified diverse possibilities (top: {cards[0].emergent_topic_name} · {int(cards[0].opportunity_score * 100)}%)" if cards else "No candidates passed specificity rules"]
         for rej in rejected:
@@ -821,7 +884,7 @@ class InterdisciplinaryRadar:
     async def explore(
         self,
         topic: str,
-        max_results: int = 5,
+        max_results: int = 0,
         max_year: Optional[int] = None,
         llm_provider: Optional[str] = None,
         llm_api_key: Optional[str] = None,

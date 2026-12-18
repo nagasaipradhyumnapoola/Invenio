@@ -101,14 +101,24 @@ export function SessionDashboard() {
 
   const [topicInput, setTopicInput] = useState(query)
   const [yearCutoff, setYearCutoff] = useState<string>(maxYear ? String(maxYear) : '')
+  const [activeLens, setActiveLens] = useState<string>('all')
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()
     if (!topicInput.trim()) return
+    setActiveLens('all')
     loadSession(topicInput.trim(), { maxYear: yearCutoff ? Number(yearCutoff) : null })
   }
 
-  const possibilities: any[] = radarResult?.possibilities || []
+  const allPossibilities: any[] = radarResult?.possibilities || []
+  const lensCounts: Record<string, number> = {}
+  for (const p of allPossibilities) {
+    const lid = p.lens || 'mechanism'
+    lensCounts[lid] = (lensCounts[lid] || 0) + 1
+  }
+  const possibilities = activeLens === 'all'
+    ? allPossibilities
+    : allPossibilities.filter((p) => (p.lens || 'mechanism') === activeLens)
   const selected = possibilities.find((p) => p.id === selectedPossibilityId) || possibilities[0] || null
   const activeChain = loading ? chainSteps : (radarResult?.execution_chain || chainSteps)
 
@@ -280,6 +290,32 @@ export function SessionDashboard() {
               </button>
             </div>
           </div>
+
+          {/* Thinking Lens Filter Pills */}
+          {allPossibilities.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveLens('all')}
+                className={`px-3 py-1 rounded-full border transition-colors ${activeLens === 'all' ? 'border-white bg-white text-slate-950 font-semibold' : 'border-white/10 text-slate-300 hover:border-white/30'}`}
+              >
+                All ({allPossibilities.length})
+              </button>
+              {Object.entries(lensCounts).map(([lid, cnt]) => {
+                const label = allPossibilities.find((p) => (p.lens || 'mechanism') === lid)?.lens_label || lid
+                return (
+                  <button
+                    key={lid}
+                    type="button"
+                    onClick={() => setActiveLens(lid)}
+                    className={`px-3 py-1 rounded-full border transition-colors ${activeLens === lid ? 'border-white bg-white text-slate-950 font-semibold' : 'border-white/10 text-slate-300 hover:border-white/30'}`}
+                  >
+                    {label} ({cnt})
+                  </button>
+                )
+              })}
+            </div>
+          )}
 
           {/* Possibilities Grid */}
           {possibilities.length === 0 ? (

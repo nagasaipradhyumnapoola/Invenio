@@ -81,6 +81,104 @@ async def fetch_wikipedia_summary(topic: str) -> Optional[Dict[str, str]]:
         return None
 
 
+async def fetch_wikipedia_links(topic: str, limit: int = 12) -> List[str]:
+    """
+    Fetch outgoing Wikipedia links for a topic to discover unexpected
+    cross-disciplinary concepts across the open web (zero API key, zero 429s).
+    """
+    key = f"links:{topic.lower().strip()}"
+    cached = _WIKI_CACHE.get(key)
+    if cached is not None:
+        return cached
+
+    client = get_http_client()
+    skip_words = (
+        "isbn", "doi", "identifier", "list of", "history of", "outline of",
+        "portal:", "category:", "wikipedia:", "arxiv", "pmid", "s2cid",
+        "united states", "university", "journal", "proceedings", "international",
+    )
+    try:
+        search_resp = await client.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "opensearch", "search": topic, "limit": 1, "namespace": 0, "format": "json"},
+            headers={"User-Agent": f"InvenioResearchBot/0.2 ({settings.OPENALEX_EMAIL})"},
+        )
+        if search_resp.status_code != 200:
+            return []
+        titles = search_resp.json()[1] if len(search_resp.json()) > 1 else []
+        if not titles:
+            return []
+        page_title = titles[0]
+        found: List[str] = []
+        seen_low = set()
+        topic_low = topic.lower()
+        headers = {"User-Agent": f"InvenioResearchBot/0.2 ({settings.OPENALEX_EMAIL})"}
+
+        # 1. Prefer Wikipedia's semantic related-pages API (avoids alphabetical 'A...' link bias)
+        related_url = f"https://en.wikipedia.org/api/rest_v1/page/related/{urllib.parse.quote(page_title.replace(' ', '_'))}"
+        rel_resp = await client.get(related_url, headers=headers)
+        if rel_resp.status_code == 200:
+            for item in rel_resp.json().get("pages", []) or []:
+                t = (item.get("title") or "").replace("_", " ").strip()
+                t_low = t.lower()
+                if not t or len(t) < 5 or len(t) > 42 or "(" in t:
+                    continue
+                if t_low in topic_low or topic_low in t_low or t_low in seen_low:
+                    continue
+                if any(sw in t_low for sw in skip_words):
+                    continue
+                if any(ch.isdigit() for ch in t):
+                    continue
+                seen_low.add(t_low)
+                found.append(t)
+                if len(found) >= limit:
+                    break
+
+        # 2. Fallback: sample outgoing links evenly across the full list (not just A-prefixed titles)
+        if len(found) < max(4, limit // 2):
+            links_resp = await client.get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "titles": page_title,
+                    "prop": "links",
+                    "plnamespace": 0,
+                    "pllimit": 200,
+                    "format": "json",
+                },
+                headers=headers,
+            )
+            if links_resp.status_code == 200:
+                pages = links_resp.json().get("query", {}).get("pages", {})
+                raw_titles: List[str] = []
+                for p in pages.values():
+                    for lk in p.get("links", []):
+                        t = (lk.get("title") or "").strip()
+                        t_low = t.lower()
+                        if not t or len(t) < 5 or len(t) > 42 or "(" in t:
+                            continue
+                        if t_low in topic_low or topic_low in t_low or t_low in seen_low:
+                            continue
+                        if any(sw in t_low for sw in skip_words):
+                            continue
+                        if any(ch.isdigit() for ch in t):
+                            continue
+                        raw_titles.append(t)
+                step = max(1, len(raw_titles) // max(1, limit))
+                for t in raw_titles[::step]:
+                    t_low = t.lower()
+                    if t_low not in seen_low:
+                        seen_low.add(t_low)
+                        found.append(t)
+                    if len(found) >= limit:
+                        break
+        _WIKI_CACHE.set(key, found)
+        return found
+    except Exception as e:
+        logger.debug(f"Wikipedia links skipped for '{topic}': {e}")
+        return []
+
+
 async def search_europepmc(query: str, limit: int = 10, max_year: Optional[int] = None) -> List[Paper]:
     """Query Europe PMC (generous rate limits, full abstracts, citation counts)."""
     client = get_http_client()

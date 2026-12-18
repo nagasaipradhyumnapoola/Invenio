@@ -17,7 +17,7 @@ router = APIRouter()
 
 class ExploreTopicRequest(BaseModel):
     topic: str = Field(..., min_length=2, description="A single research topic, e.g. 'vector embeddings'")
-    max_results: int = Field(5, ge=3, le=7, description="Number of diverse distant possibilities to discover")
+    max_results: int = Field(0, ge=0, le=25, description="0 = unlimited (return all strong verified possibilities found)")
     max_year: Optional[int] = Field(None, ge=1950, le=2030, description="Optional Time-Travel cutoff year")
     llm_provider: Optional[str] = Field(None, description="Optional: 'gemini' or 'openai'")
     llm_api_key: Optional[str] = Field(None, description="Optional user-supplied LLM API key")

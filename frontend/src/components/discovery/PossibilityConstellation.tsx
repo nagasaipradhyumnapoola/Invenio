@@ -39,17 +39,36 @@ export function PossibilityConstellation({ nodes, edges, selectedId, onSelect }:
   if (!nodes || nodes.length === 0) return null
 
   const nodeMap = new Map(nodes.map((n) => [n.id, n]))
-  const vw = 920
-  const vh = 520
+  const vw = 960
+  const vh = nodes.length > 9 ? 620 : 520
   const cx = vw / 2
   const cy = vh / 2
-  const scaleX = 1.05
-  const scaleY = 0.66
 
-  const pos = (n: RadarNode) => ({
-    x: cx + n.x * scaleX,
-    y: cy + n.y * scaleY,
-  })
+  // Compute guaranteed non-overlapping ring positions (uses 2 concentric rings when > 8 possibilities!)
+  const posMap = new Map<string, { x: number; y: number }>()
+  const seedNode = nodes.find((n) => n.role === 'seed')
+  const possNodes = nodes.filter((n) => n.role !== 'seed')
+  if (seedNode) posMap.set(seedNode.id, { x: cx, y: cy })
+
+  if (possNodes.length <= 8) {
+    possNodes.forEach((n, i) => {
+      const ang = -Math.PI / 2 + (2 * Math.PI * i) / Math.max(1, possNodes.length)
+      posMap.set(n.id, { x: cx + 335 * Math.cos(ang), y: cy + 195 * Math.sin(ang) })
+    })
+  } else {
+    const inner = possNodes.slice(0, 6)
+    const outer = possNodes.slice(6)
+    inner.forEach((n, i) => {
+      const ang = -Math.PI / 2 + (2 * Math.PI * i) / inner.length
+      posMap.set(n.id, { x: cx + 230 * Math.cos(ang), y: cy + 140 * Math.sin(ang) })
+    })
+    outer.forEach((n, i) => {
+      const ang = -Math.PI / 2 + Math.PI / outer.length + (2 * Math.PI * i) / Math.max(1, outer.length)
+      posMap.set(n.id, { x: cx + 385 * Math.cos(ang), y: cy + 252 * Math.sin(ang) })
+    })
+  }
+
+  const pos = (n: RadarNode) => posMap.get(n.id) || { x: cx, y: cy }
 
   return (
     <div className="w-full rounded-2xl border border-white/10 bg-[#0b101b]/90 p-4 overflow-hidden">
@@ -73,7 +92,7 @@ export function PossibilityConstellation({ nodes, edges, selectedId, onSelect }:
       <svg viewBox={`0 0 ${vw} ${vh}`} className="w-full h-auto max-h-[460px] select-none">
         {/* Subtle concentric rings */}
         <circle cx={cx} cy={cy} r={120} fill="none" stroke="rgba(255,255,255,0.04)" strokeDasharray="4 6" />
-        <ellipse cx={cx} cy={cy} rx={300 * scaleX} ry={300 * scaleY} fill="none" stroke="rgba(255,255,255,0.06)" strokeDasharray="4 6" />
+        <ellipse cx={cx} cy={cy} rx={335} ry={195} fill="none" stroke="rgba(255,255,255,0.06)" strokeDasharray="4 6" />
 
         {/* Edges */}
         {edges.map((e) => {
