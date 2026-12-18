@@ -1,9 +1,11 @@
-from pydantic import BaseModel
-from typing import List, Dict, Any
-from app.workflow.models import WorkflowRun, WorkflowNodeState
+from pydantic import BaseModel, Field
+from typing import Optional
+from app.workflow.models import WorkflowRun
 
 class RunWorkflowRequest(BaseModel):
-    query: str
+    query: str = Field(..., min_length=1, description="Domain A or combined query like 'neurology + machine learning'")
+    domain_b: Optional[str] = Field(None, description="Optional distant Domain B")
+    auto_discover: bool = Field(True, description="Automatically discover a distant correlated domain when domain_b is omitted")
 
 class RunWorkflowResponse(BaseModel):
     run_id: str

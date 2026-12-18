@@ -9,9 +9,14 @@ class WorkflowService:
         # In-memory store for active workflow runs
         self._runs: Dict[str, WorkflowRun] = {}
 
-    def start_workflow(self, query: str) -> str:
+    def start_workflow(self, query: str, domain_b: Optional[str] = None, auto_discover: bool = True) -> str:
         run_id = str(uuid.uuid4())
-        run = WorkflowRun(id=run_id, query=query)
+        run = WorkflowRun(
+            id=run_id,
+            query=query,
+            domain_b=domain_b,
+            auto_discover=auto_discover,
+        )
         self._runs[run_id] = run
         
         # Fire and forget execution

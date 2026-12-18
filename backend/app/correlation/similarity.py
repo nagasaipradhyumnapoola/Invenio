@@ -56,14 +56,19 @@ class SimilarityEngine:
                     supporting_paper_ids=[p1.id, p2.id]
                 ))
 
-        # 4. Source Cross-Pollination
-        if p1.source != p2.source:
-            score += 0.2
-            evidence.append(Evidence(
-                id=f"ev_src_{p1.id}_{p2.id}",
-                description=f"Cross-domain correlation ({p1.source} and {p2.source})",
-                confidence=0.7,
-                supporting_paper_ids=[p1.id, p2.id]
-            ))
+        # 4. Concept/Abstract Lexical Overlap (fallback when keyword tags are sparse)
+        t1 = set(w for w in f"{p1.title} {p1.abstract[:300]}".lower().split() if len(w) > 5)
+        t2 = set(w for w in f"{p2.title} {p2.abstract[:300]}".lower().split() if len(w) > 5)
+        if t1 and t2:
+            overlap = t1.intersection(t2)
+            t_jaccard = len(overlap) / len(t1.union(t2))
+            if t_jaccard > 0.12:
+                score += min(0.25, t_jaccard * 0.9)
+                evidence.append(Evidence(
+                    id=f"ev_txt_{p1.id}_{p2.id}",
+                    description=f"Shared domain terms ({t_jaccard:.0%}): {', '.join(sorted(list(overlap))[:4])}",
+                    confidence=0.75,
+                    supporting_paper_ids=[p1.id, p2.id]
+                ))
 
         return min(score, 1.0), evidence

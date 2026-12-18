@@ -43,14 +43,46 @@ export async function fetchCorrelationGraph(query: string): Promise<any> {
   return response.json()
 }
 
-export async function startWorkflow(query: string): Promise<{ run_id: string }> {
+export async function startWorkflow(
+  query: string,
+  options?: { domainB?: string; autoDiscover?: boolean }
+): Promise<{ run_id: string }> {
   const url = `${API_BASE_URL}${API_PREFIX}/workflow/run`
+  const payload: Record<string, any> = {
+    query,
+    auto_discover: options?.autoDiscover ?? true,
+  }
+  if (options?.domainB?.trim()) {
+    payload.domain_b = options.domainB.trim()
+  }
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query }),
+    body: JSON.stringify(payload),
   })
   if (!response.ok) throw new Error(`API error: ${response.status}`)
+  return response.json()
+}
+
+export async function discoverCrossDomain(
+  query: string,
+  domainB?: string,
+  autoDiscover: boolean = true
+): Promise<any> {
+  const url = `${API_BASE_URL}${API_PREFIX}/correlation/cross-domain`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      query,
+      domain_b: domainB?.trim() || null,
+      auto_discover: autoDiscover,
+    }),
+  })
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null)
+    throw new Error(errorData?.detail || `API error: ${response.status}`)
+  }
   return response.json()
 }
 

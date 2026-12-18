@@ -6,19 +6,27 @@ import { useWorkflow } from '@/hooks/useWorkflow'
 import { WorkflowCanvas } from '@/components/workflow/WorkflowCanvas'
 import { CopilotPanel } from '@/components/workflow/CopilotPanel'
 import { SummaryPanel } from '@/components/workflow/SummaryPanel'
+import { useSessionStore } from '@/store/useSessionStore'
 
 export function Workflow() {
   const [searchParams] = useSearchParams()
   const isDemo = searchParams.get('demo') === 'true'
   const navigate = useNavigate()
+  const { syncRunNodes, hydrateFromRun } = useSessionStore()
 
-  const [query, setQuery] = useState(isDemo ? 'Quantum Error Correction' : '')
+  const [query, setQuery] = useState(isDemo ? 'neurology + machine learning' : '')
   const [runId, setRunId] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
   const [showSummary, setShowSummary] = useState(false)
   
   const { data: statusData, error } = useWorkflow(runId)
   const run = statusData?.run
+
+  useEffect(() => {
+    if (run?.nodes) {
+      syncRunNodes(run.nodes)
+    }
+  }, [run?.nodes, syncRunNodes])
 
   // Auto-start demo mode
   useEffect(() => {
@@ -30,10 +38,14 @@ export function Workflow() {
     }
   }, [isDemo, runId, isStarting, query])
 
-  // Trigger summary overlay when completed and handle demo auto-redirect
+  // Trigger summary overlay when completed, hydrate session store, and handle demo auto-redirect
   useEffect(() => {
     if (run?.status === 'completed') {
       if (!showSummary) setShowSummary(true)
+
+      if (runId) {
+        hydrateFromRun(runId)
+      }
       
       if (isDemo) {
         // Wait 3 seconds then auto navigate
@@ -43,7 +55,7 @@ export function Workflow() {
         return () => clearTimeout(timer)
       }
     }
-  }, [run?.status, showSummary, isDemo, navigate, runId])
+  }, [run?.status, showSummary, isDemo, navigate, runId, hydrateFromRun])
 
   const executeRun = async (q: string) => {
     if (!q.trim()) return

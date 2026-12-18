@@ -19,15 +19,36 @@ class OpenAlexProvider(BaseProvider):
                     
         doi = item.get('doi', '').replace('https://doi.org/', '') if item.get('doi') else None
         
-        venue = item.get('primary_location', {}).get('source', {})
-        venue_name = venue.get('display_name') if venue else None
+        primary_loc = item.get('primary_location') or {}
+        venue = primary_loc.get('source') or {}
+        venue_name = venue.get('display_name') if isinstance(venue, dict) else None
         
-        pdf_url = item.get('open_access', {}).get('oa_url')
+        oa = item.get('open_access') or {}
+        pdf_url = oa.get('oa_url') or primary_loc.get('pdf_url')
+
+        # Reconstruct abstract from inverted index
+        abstract = None
+        inv_abstract = item.get('abstract_inverted_index')
+        if inv_abstract and isinstance(inv_abstract, dict):
+            max_index = max((max(pos) for pos in inv_abstract.values() if pos), default=-1)
+            if max_index >= 0:
+                words = [''] * (max_index + 1)
+                for word, positions in inv_abstract.items():
+                    for pos in positions:
+                        if 0 <= pos <= max_index:
+                            words[pos] = word
+                abstract = ' '.join(words).strip() or None
+
+        keywords = [
+            c.get('display_name')
+            for c in (item.get('concepts') or [])
+            if isinstance(c, dict) and c.get('display_name')
+        ][:12]
         
         return Paper(
             id=item.get('id', ''),
             title=item.get('title', 'Unknown Title') or 'Unknown Title',
-            abstract=None, # Abstract is inverted dict in API, setting None to pass Pydantic string validation
+            abstract=abstract,
             authors=authors,
             affiliations=list(set(affiliations)),
             doi=doi,
@@ -36,7 +57,7 @@ class OpenAlexProvider(BaseProvider):
             citation_count=item.get('cited_by_count', 0),
             url=item.get('id'),
             pdf_url=pdf_url,
-            keywords=[],
+            keywords=keywords,
             source_provider=self.name
         )
 

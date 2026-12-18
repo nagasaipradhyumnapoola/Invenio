@@ -5,14 +5,14 @@ from nitro.agents.research.models import Paper
 
 class EntityExtractor:
     def __init__(self):
-        # Heuristic patterns for methods and datasets
+        # Heuristic patterns for methods and datasets (case-sensitive for capitalized method/dataset names)
         self.method_patterns = [
-            r'(?i)(?:using|via|based on|approach|algorithm|model)\s+([A-Z][a-zA-Z\-]+(?:\s+[A-Z][a-zA-Z\-]+){0,2})',
-            r'(?i)([A-Z][a-zA-Z\-]+(?:\s+[A-Z][a-zA-Z\-]+){0,2})\s+(?:method|algorithm|architecture|network)'
+            r'(?:[Uu]sing|[Vv]ia|[Bb]ased on|[Aa]pproach|[Aa]lgorithm|[Mm]odel)\s+([A-Z][a-zA-Z\-]+(?:\s+[A-Z][a-zA-Z\-]+){0,2})',
+            r'\b([A-Z][a-zA-Z\-]+(?:\s+[A-Z][a-zA-Z\-]+){0,2})\s+(?:method|algorithm|architecture|network|model|framework)'
         ]
         
         self.dataset_patterns = [
-            r'(?i)([A-Z][a-zA-Z0-9\-]+(?:\s+[A-Z][a-zA-Z0-9\-]+){0,2})\s+(?:dataset|corpus|benchmark)'
+            r'\b([A-Z][a-zA-Z0-9\-]+(?:\s+[A-Z][a-zA-Z0-9\-]+){0,2})\s+(?:dataset|corpus|benchmark)'
         ]
 
     def extract_entities(self, papers: List[Paper]) -> Dict[str, Dict[str, List[str]]]:

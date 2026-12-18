@@ -29,6 +29,8 @@ class WorkflowNodeState(BaseModel):
 class WorkflowRun(BaseModel):
     id: str
     query: str
+    domain_b: Optional[str] = None
+    auto_discover: bool = True
     status: WorkflowStatus = 'pending'
     start_time: str = Field(default_factory=lambda: datetime.datetime.now(datetime.timezone.utc).isoformat())
     end_time: Optional[str] = None

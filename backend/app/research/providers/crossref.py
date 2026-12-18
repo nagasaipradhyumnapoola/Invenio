@@ -31,7 +31,7 @@ class CrossrefProvider(BaseProvider):
             "query": query,
             "rows": limit,
             "mailto": settings.CROSSREF_MAILTO,
-            "select": "DOI,title,abstract,author,published-print,published-online,is-referenced-by-count,container-title,URL,subject,language"
+            "select": "DOI,title,abstract,author,published-print,published-online,is-referenced-by-count,container-title,URL,subject"
         }
         
         url = f"{settings.CROSSREF_BASE_URL}/works"

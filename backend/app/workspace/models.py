@@ -32,4 +32,5 @@ class WorkspaceSession(BaseModel):
     sections: List[ReportSection] = Field(default_factory=list)
     graph_data: Dict[str, Any] = Field(default_factory=dict)
     evidence_data: Dict[str, Any] = Field(default_factory=dict)
+    cross_domain_data: Dict[str, Any] = Field(default_factory=dict)
     raw_papers: List[Dict[str, Any]] = Field(default_factory=list)

@@ -19,12 +19,15 @@ export function Workspace() {
   const { data, isLoading, error } = useWorkspace(workspaceId)
   const { mutateAsync: exportReport } = useExportWorkspace()
 
-  // Auto-generate workspace if we arrive with a run_id but no workspace
+  const packages = useSessionStore(state => state.packages)
+  const isStatelessSession = Boolean(runId && runId.startsWith('cd-'))
+
+  // Auto-generate workspace if we arrive with a workflow run_id (not a stateless cross-domain session)
   useEffect(() => {
-    if (runId && !workspaceId && !isGenerating) {
+    if (runId && !isStatelessSession && !workspaceId && !isGenerating) {
       generate(runId).then((res) => setWorkspaceId(res.workspace_id)).catch(console.error)
     }
-  }, [runId, workspaceId, isGenerating, generate])
+  }, [runId, isStatelessSession, workspaceId, isGenerating, generate])
 
   const handleExport = async (format: 'markdown' | 'html' | 'bibtex') => {
     if (!workspaceId) return
@@ -42,7 +45,27 @@ export function Workspace() {
     window.URL.revokeObjectURL(url)
   }
 
-  const workspace = data?.workspace
+  const workspace = data?.workspace || (isStatelessSession && packages?.crossDomainPackage ? {
+    id: runId || 'session',
+    query: packages.crossDomainPackage.query || `${packages.crossDomainPackage.domain_a} × ${packages.crossDomainPackage.domain_b}`,
+    sections: [
+      {
+        id: 'summary',
+        title: 'Cross-Domain Synthesis',
+        type: 'summary' as const,
+        content: packages.reportPackage?.markdown_content || '',
+        insights: (packages.crossDomainPackage.opportunities || []).map((o: any) => ({
+          id: o.id,
+          type: 'opportunity' as const,
+          title: o.title,
+          description: o.hypothesis,
+          confidence: o.opportunity_score ?? o.confidence ?? 0.5,
+          related_paper_ids: [...(o.supporting_papers_a || []), ...(o.supporting_papers_b || [])],
+          reasoning: o.research_question || o.reasoning || '',
+        })),
+      },
+    ],
+  } : null)
 
   if (error) {
     return (

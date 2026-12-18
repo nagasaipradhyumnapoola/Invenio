@@ -6,7 +6,7 @@ export function useWorkflow(runId: string | null) {
   return useQuery<{ run: IWorkflowRun }, Error>({
     queryKey: ['workflow', runId],
     queryFn: () => getWorkflowStatus(runId!),
-    enabled: Boolean(runId),
+    enabled: Boolean(runId && !runId.startsWith('cd-')),
     refetchInterval: (query) => {
       // Keep polling every 1 second until completed or failed
       const status = query.state.data?.run?.status

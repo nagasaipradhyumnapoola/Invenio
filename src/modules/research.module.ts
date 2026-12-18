@@ -8,7 +8,12 @@ export class ResearchService {
 
   @Tool({ name: 'research_search', description: 'Execute full research search', inputSchema: z.any(), metadata: { category: 'research-mcp' } })
   async research_search(params: any) {
-    return this.bridge.callTool('search_papers', { query: 'quantum logic' });
+    const query = typeof params === 'string' ? params : (params?.query || '');
+    if (!query) throw new Error('query parameter is required');
+    const args: Record<string, any> = { query };
+    if (params?.limit) args.limit = params.limit;
+    if (params?.source) args.source = params.source;
+    return this.bridge.callTool('search_papers', args);
   }
 
   async search_papers(params: any) { return this.bridge.callTool('search_papers', params); }

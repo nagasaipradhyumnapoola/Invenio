@@ -21,26 +21,36 @@ class CopilotEngine:
             target = next((c for c in contradictions if c.get("id") == ctx.active_node_id), None)
             
             if target:
-                markdown_text = f"This contradiction arises because **Paper {target['evidence']['claim_1']['source_paper_id']}** and **Paper {target['evidence']['claim_2']['source_paper_id']}** present fundamentally opposed findings.\n\n"
-                markdown_text += f"> **Claim 1:** {target['evidence']['claim_1']['text']}\n\n"
-                markdown_text += f"> **Claim 2:** {target['evidence']['claim_2']['text']}\n\n"
-                markdown_text += "I have highlighted both source papers in your Knowledge Graph for review."
-                
-                cited_paper_ids.extend([
-                    target['evidence']['claim_1']['source_paper_id'],
-                    target['evidence']['claim_2']['source_paper_id']
-                ])
-                cited_evidence_ids.extend([
-                    target['evidence']['claim_1']['id'],
-                    target['evidence']['claim_2']['id']
-                ])
-                confidence = 0.95
-                
+                ev = target.get("evidence")
+                if isinstance(ev, dict) and "claim_1" in ev and "claim_2" in ev:
+                    c1 = ev["claim_1"]
+                    c2 = ev["claim_2"]
+                    p1 = c1.get("source_paper_id") or c1.get("source_id") or "unknown"
+                    p2 = c2.get("source_paper_id") or c2.get("source_id") or "unknown"
+                    markdown_text = f"This contradiction arises because **{p1}** and **{p2}** present conflicting findings.\n\n"
+                    markdown_text += f"> **Claim 1:** {c1.get('text', '')}\n\n"
+                    markdown_text += f"> **Claim 2:** {c2.get('text', '')}\n\n"
+                    markdown_text += "I have highlighted both source papers in your Knowledge Graph for review."
+                    cited_paper_ids.extend([p1, p2])
+                    cited_evidence_ids.extend([
+                        cid for cid in [c1.get("id"), c2.get("id")] if cid
+                    ])
+                else:
+                    supp = target.get("supporting_papers", [])
+                    contra = target.get("contradicting_papers", [])
+                    markdown_text = f"This contradiction was flagged with confidence **{target.get('confidence', 0):.0%}**.\n\n"
+                    markdown_text += f"> {ev or target.get('description', '')}\n\n"
+                    cited_paper_ids.extend(list(supp) + list(contra))
+                    if target.get("id"):
+                        cited_evidence_ids.append(target["id"])
+                confidence = float(target.get("confidence", 0.9))
+
                 # Emit UI Action
-                actions.append(CopilotAction(
-                    action_type=ActionType.HIGHLIGHT_GRAPH,
-                    payload={"node_ids": cited_paper_ids}
-                ))
+                if cited_paper_ids:
+                    actions.append(CopilotAction(
+                        action_type=ActionType.HIGHLIGHT_GRAPH,
+                        payload={"node_ids": cited_paper_ids}
+                    ))
             else:
                 markdown_text = "I could not locate the specific contradiction in the Evidence Package."
                 confidence = 0.0

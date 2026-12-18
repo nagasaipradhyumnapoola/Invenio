@@ -9,8 +9,14 @@ async def run_workflow(
     request: RunWorkflowRequest,
     service: WorkflowService = Depends(get_workflow_service)
 ) -> RunWorkflowResponse:
-    """Starts an asynchronous research workflow."""
-    run_id = service.start_workflow(request.query)
+    """Starts an asynchronous cross-domain research workflow."""
+    if not request.query.strip():
+        raise HTTPException(status_code=400, detail="Query cannot be empty")
+    run_id = service.start_workflow(
+        query=request.query.strip(),
+        domain_b=request.domain_b.strip() if request.domain_b else None,
+        auto_discover=request.auto_discover,
+    )
     return RunWorkflowResponse(run_id=run_id)
 
 @router.get("/status/{run_id}", response_model=WorkflowStatusResponse)

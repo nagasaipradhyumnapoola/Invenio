@@ -14,17 +14,19 @@ export function WorkspaceLayout() {
   const { activeInspectorNode, setInspectorNode, loadSession, query, packages } = useSessionStore()
   const navigate = useNavigate()
 
+  // Open inspector automatically when a node is selected
   useEffect(() => {
-    // Open inspector automatically if a node is selected
     if (activeInspectorNode) {
       setInspectorOpen(true)
     }
   }, [activeInspectorNode])
 
-  // Fake initial session load
-  useEffect(() => {
-    loadSession()
-  }, [])
+  const handleFindRelated = async () => {
+    const label = activeInspectorNode?.title || activeInspectorNode?.label || activeInspectorNode?.id
+    if (!label) return
+    await loadSession(String(label), { domainB: '', autoDiscover: true })
+    navigate('/dashboard')
+  }
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-background relative">
@@ -124,8 +126,11 @@ export function WorkspaceLayout() {
                     </div>
                   </div>
                   
-                  <button className="w-full btn-gradient inline-flex items-center justify-center rounded-xl text-sm font-semibold h-10 px-4 mt-4 text-white">
-                    <Lightbulb className="w-4 h-4 mr-2" /> Find Related
+                  <button
+                    onClick={handleFindRelated}
+                    className="w-full btn-gradient inline-flex items-center justify-center rounded-xl text-sm font-semibold h-10 px-4 mt-4 text-white"
+                  >
+                    <Lightbulb className="w-4 h-4 mr-2" /> Find Related Domains
                   </button>
                 </div>
               )}

@@ -8,7 +8,9 @@ export class PlannerService {
 
   @Tool({ name: 'execute_autonomous_research', description: 'Execute autonomous research plan', inputSchema: z.any(), metadata: { category: 'planner-mcp' } })
   async execute_autonomous_research(params: any) {
-    return this.bridge.callTool('execute_autonomous_research', { query: 'test' });
+    const query = typeof params === 'string' ? params : (params?.query || '');
+    if (!query) throw new Error('query parameter is required');
+    return this.bridge.callTool('execute_autonomous_research', { query });
   }
 
   async plan_research(params: any) { return this.bridge.callTool('plan_research', params); }

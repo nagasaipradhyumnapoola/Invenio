@@ -50,11 +50,9 @@ def create_application() -> FastAPI:
     )
 
     # ── Middleware ─────────────────────────────────────
-    # CORS — Phase 1: Allow all origins for development
-    # Phase 2: Restrict to frontend origin from config
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],  # Future: settings.CORS_ORIGINS
+        allow_origins=settings.CORS_ORIGINS,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

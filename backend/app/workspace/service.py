@@ -1,12 +1,23 @@
-from typing import Dict, Optional
-import uuid
-import datetime
-from app.workspace.models import WorkspaceSession, ReportSection, Insight
+from typing import Any, Dict, List, Optional
+
 from app.workflow.service import get_workflow_service
+from app.workspace.models import Insight, ReportSection, WorkspaceSession
+
+
+def _to_dict(obj: Any) -> Any:
+    if hasattr(obj, "model_dump"):
+        return obj.model_dump()
+    if hasattr(obj, "dict"):
+        return obj.dict()
+    return obj
+
+
+def _to_dict_list(items: List[Any]) -> List[Any]:
+    return [_to_dict(o) for o in (items or [])]
+
 
 class WorkspaceService:
     def __init__(self):
-        # In-memory store for workspaces
         self._workspaces: Dict[str, WorkspaceSession] = {}
 
     def generate_from_run(self, run_id: str) -> str:
@@ -15,98 +26,183 @@ class WorkspaceService:
         if not run:
             raise ValueError(f"Workflow run {run_id} not found")
 
-        # In a real app, we would fetch the raw state dictionary.
-        # But since engine.py mutates its internal state, we need a way to get the final outputs.
-        # Actually, in engine.py we saved `run.summary`. 
-        # But for full workspace, we need papers, graph, gaps etc.
-        # We'll pull from the nodes' `outputs` field which we stored in engine.py.
-        # Wait, in Phase 4 `engine.py` we did: `node_state.outputs = {k: "..." for k in outputs.keys()}`
-        # because we didn't want to serialize massive objects.
-        # So we actually need to store the global state in WorkflowEngine or WorkflowRun.
-        # For this prototype, we'll reconstruct some dummy sections or use what we can.
-        # Let's adjust our engine approach or just generate a rich document based on the query.
-        
-        # To make it robust without modifying Phase 4 engine, we will generate the sections based on the query.
-        # A real implementation would deeply inspect `engine.state`.
-        query = run.query
-        
+        snapshot = run.state_snapshot or {}
+        domain_a = snapshot.get("domain_a", run.query)
+        domain_b = snapshot.get("domain_b", "")
+        mode = snapshot.get("mode", "auto")
+        inter_count = snapshot.get("intersection_count", 0)
+        distance = snapshot.get("domain_distance", 0.0)
+        analogy = snapshot.get("analogy_score", 0.0)
+        white_space = snapshot.get("white_space_novelty", 0.0)
+        opp_score = snapshot.get("opportunity_score", 0.0)
+        maturity = snapshot.get("maturity_stage", "emerging")
+
+        papers_a = _to_dict_list(snapshot.get("papers_a", []))
+        papers_b = _to_dict_list(snapshot.get("papers_b", []))
+        inter_papers = _to_dict_list(snapshot.get("intersection_papers", []))
+        paper_sides = snapshot.get("paper_sides", {})
+
+        # Attach domain side metadata onto each paper record for the UI
+        raw_papers = []
+        seen = set()
+        for p in papers_a + papers_b + inter_papers:
+            pid = p.get("id")
+            if pid and pid in seen:
+                continue
+            if pid:
+                seen.add(pid)
+            meta = paper_sides.get(pid, {})
+            p_copy = dict(p)
+            p_copy["domain_side"] = meta.get("side", "A")
+            p_copy["domain_label"] = meta.get("domain", domain_a)
+            raw_papers.append(p_copy)
+
+        mech_matches = _to_dict_list(snapshot.get("mechanism_matches", []))
+        bridges = _to_dict_list(snapshot.get("bridges", []))
+        lim_method_pairs = _to_dict_list(snapshot.get("limitation_method_pairs", []))
+        clusters = _to_dict_list(snapshot.get("clusters", []))
+        candidates = _to_dict_list(snapshot.get("candidate_domains", []))
+        gaps = _to_dict_list(snapshot.get("gaps", []))
+        opportunities = _to_dict_list(snapshot.get("opportunities", []))
+        claims = _to_dict_list(snapshot.get("claims", []))
+        contradictions = _to_dict_list(snapshot.get("contradictions", []))
+        sig_a = _to_dict(snapshot.get("domain_a_signature", {}))
+        sig_b = _to_dict(snapshot.get("domain_b_signature", {}))
+
+        # Build REAL grounded report sections (zero boilerplate!)
+        title_pair = f"{domain_a.title()} × {domain_b.title()}" if domain_b else domain_a.title()
+        summary_content = (
+            f"Cross-domain discovery ({'Auto-Discovery' if mode == 'auto' else 'Explicit Pair'}) "
+            f"analyzed **{title_pair}** across **{len(raw_papers)} real papers** "
+            f"({len(papers_a)} in {domain_a}, {len(papers_b)} in {domain_b}, {len(inter_papers)} intersection).\n\n"
+            f"- **Domain Distance:** {distance:.0%} (higher = more disparate fields)\n"
+            f"- **Structural Analogy Score:** {analogy:.0%} ({len(mech_matches)} shared mechanism families)\n"
+            f"- **White-Space Novelty:** {white_space:.0%} (**{inter_count:,}** existing joint works indexed in OpenAlex — *{maturity}*)\n"
+            f"- **Composite Opportunity Score:** {opp_score:.0%}"
+        )
+
+        cluster_lines = []
+        for cl in clusters:
+            cluster_lines.append(f"- **{cl.get('domain', '').title()} — {cl.get('name')}** ({len(cl.get('paper_ids', []))} papers): {', '.join(cl.get('top_terms', []))}")
+        landscape_content = (
+            f"Top concepts in **{domain_a.title()}**: {', '.join(sig_a.get('top_concepts', [])[:6]) or 'n/a'}.\n\n"
+            f"Top concepts in **{domain_b.title()}**: {', '.join(sig_b.get('top_concepts', [])[:6]) or 'n/a'}.\n\n"
+            + ("### Discovered Topic Clusters\n" + "\n".join(cluster_lines) if cluster_lines else "")
+        )
+
+        bridge_insights = [
+            Insight(
+                type="correlation",
+                title=f"{b['source_title'][:55]} ↔ {b['target_title'][:55]}",
+                description=b["explanation"],
+                confidence=float(b["combined_score"]),
+                related_paper_ids=[b["source_paper_id"], b["target_paper_id"]],
+                reasoning=(
+                    f"Mechanism score: {b['mechanism_score']:.0%} | Semantic analogy: {b['semantic_score']:.0%}. "
+                    f"A excerpt: \"{b.get('excerpt_a', '')[:120]}\" | B excerpt: \"{b.get('excerpt_b', '')[:120]}\""
+                ),
+            )
+            for b in bridges[:6]
+        ]
+
+        gap_insights = [
+            Insight(
+                type="gap",
+                title=g["title"],
+                description=g["description"],
+                confidence=float(g["confidence"]),
+                related_paper_ids=g.get("relevant_node_ids", []),
+                reasoning=g["reason"],
+            )
+            for g in gaps
+        ]
+
+        opp_insights = [
+            Insight(
+                type="opportunity",
+                title=o["title"],
+                description=f"{o['summary']} Hypothesis: {o['hypothesis']}",
+                confidence=float(o["opportunity_score"]),
+                related_paper_ids=(o.get("supporting_papers_a", []) + o.get("supporting_papers_b", [])),
+                reasoning=f"Question: {o['research_question']} | Protocol: {o['experimental_protocol']}",
+            )
+            for o in opportunities
+        ]
+
         sections = [
+            ReportSection(title="Executive Summary", type="summary", content=summary_content),
+            ReportSection(title="Cross-Domain Landscape & Clusters", type="landscape", content=landscape_content),
             ReportSection(
-                title="Executive Summary",
-                type="summary",
-                content=f"This report synthesizes the latest literature on **{query}**. The workflow successfully collected papers, constructed a knowledge graph, and detected underlying structural opportunities."
-            ),
-            ReportSection(
-                title="Research Landscape",
-                type="landscape",
-                content="The domain is heavily clustered around a few seminal works, but shows fragmentation in emerging sub-fields."
+                title="Shared Structural Mechanisms & Bridges",
+                type="correlation",
+                content=(
+                    f"Identified **{len(mech_matches)} shared mechanism families** and **{len(bridges)} direct paper-to-paper bridges** "
+                    f"connecting {domain_a} and {domain_b}."
+                ),
+                insights=bridge_insights,
             ),
             ReportSection(
                 title="Structural Research Gaps",
                 type="gaps",
-                content="Our graph analysis revealed areas where distinct clusters of literature fail to cite one another, indicating potential silos.",
-                insights=[
-                    Insight(
-                        type="gap",
-                        title="Disconnected Sub-domains",
-                        description="Theoretical models are rarely cited by applied engineering papers.",
-                        confidence=0.85,
-                        reasoning="Lack of cross-edges between Cluster A and Cluster B."
-                    )
-                ]
+                content=f"Detected **{len(gaps)} structural gaps** and **{len(lim_method_pairs)} limitation→method transfer matches** across domains.",
+                insights=gap_insights,
             ),
             ReportSection(
-                title="High-Impact Opportunities",
+                title="Novel Research Opportunities & Hypotheses",
                 type="opportunities",
-                content="Based on the structural gaps, we propose the following opportunities for novel research.",
-                insights=[
-                    Insight(
-                        type="opportunity",
-                        title="Methodology Transfer",
-                        description="Apply theoretical framework X to applied engineering problem Y.",
-                        confidence=0.92,
-                        reasoning="Bridging these clusters has a high likelihood of novel breakthroughs."
-                    )
-                ]
-            )
+                content=f"Synthesized **{len(opportunities)} falsifiable hypotheses** scored on domain distance, structural analogy, and white-space novelty.",
+                insights=opp_insights,
+            ),
         ]
 
-        # Extract state from the completed workflow run
-        snapshot = run.state_snapshot or {}
-        
-        def to_dict_list(obj_list):
-            return [o.model_dump() if hasattr(o, "model_dump") else (o.dict() if hasattr(o, "dict") else o) for o in obj_list]
-
-        papers = to_dict_list(snapshot.get("papers", []))
-        
         graph_data = {
-            "nodes": to_dict_list(snapshot.get("nodes", [])),
-            "edges": to_dict_list(snapshot.get("edges", [])),
-            "gaps": to_dict_list(snapshot.get("gaps", [])),
-            "opportunities": to_dict_list(snapshot.get("opportunities", []))
+            "nodes": _to_dict_list(snapshot.get("nodes", [])),
+            "edges": _to_dict_list(snapshot.get("edges", [])),
+            "gaps": gaps,
+            "opportunities": opportunities,
         }
-
         evidence_data = {
-            "claims": to_dict_list(snapshot.get("claims", [])),
-            "contradictions": to_dict_list(snapshot.get("contradictions", []))
+            "claims": claims,
+            "contradictions": contradictions,
+            "limitation_method_pairs": lim_method_pairs,
+        }
+        cross_domain_data = {
+            "mode": mode,
+            "domain_a": domain_a,
+            "domain_b": domain_b,
+            "domain_a_signature": sig_a,
+            "domain_b_signature": sig_b,
+            "candidate_domains": candidates,
+            "mechanism_matches": mech_matches,
+            "bridges": bridges,
+            "clusters": clusters,
+            "opportunities": opportunities,
+            "intersection_count": inter_count,
+            "domain_distance": distance,
+            "analogy_score": analogy,
+            "white_space_novelty": white_space,
+            "opportunity_score": opp_score,
+            "maturity_stage": maturity,
         }
 
         workspace = WorkspaceSession(
             run_id=run_id,
-            query=query,
+            query=run.query,
             sections=sections,
             graph_data=graph_data,
             evidence_data=evidence_data,
-            raw_papers=papers
+            cross_domain_data=cross_domain_data,
+            raw_papers=raw_papers,
         )
-        
         self._workspaces[workspace.id] = workspace
         return workspace.id
 
     def get_workspace(self, workspace_id: str) -> Optional[WorkspaceSession]:
         return self._workspaces.get(workspace_id)
 
+
 workspace_service = WorkspaceService()
+
 
 def get_workspace_service() -> WorkspaceService:
     return workspace_service

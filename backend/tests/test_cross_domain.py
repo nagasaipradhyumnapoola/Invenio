@@ -1,0 +1,178 @@
+"""Unit and API tests for Invenio's cross-domain multi-agent discovery engine."""
+
+import sys
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+from app.cross_domain.agents import AnalogyCorrelationAgent, EvidenceNoveltyAgent, HypothesisSynthesisAgent
+from app.cross_domain.mechanisms import parse_domain_query, score_text_mechanisms
+from app.main import app
+from app.research.models import Author, Paper
+from app.workspace.export import ExportService
+from app.workspace.models import ReportSection, WorkspaceSession
+
+
+def _make_paper(pid: str, title: str, abstract: str, keywords: list[str], source: str = "openalex", year: int = 2024, cites: int = 25) -> Paper:
+    return Paper(
+        id=pid,
+        title=title,
+        abstract=abstract,
+        authors=[Author(name="Alice Researcher"), Author(name="Bob Scientist")],
+        journal="Journal of Discovery",
+        year=year,
+        doi=f"10.1234/{pid.replace(':', '_')}",
+        url=f"https://example.org/{pid}",
+        citation_count=cites,
+        keywords=keywords,
+        source=source,
+    )
+
+
+def test_parse_domain_query_variants():
+    assert parse_domain_query("neurology + machine learning") == ("neurology", "machine learning")
+    assert parse_domain_query("mycology vs urban traffic routing") == ("mycology", "urban traffic routing")
+    assert parse_domain_query("immunology x cybersecurity") == ("immunology", "cybersecurity")
+    assert parse_domain_query("neurology and machine learning") == ("neurology", "machine learning")
+    assert parse_domain_query("immunology", "cybersecurity") == ("immunology", "cybersecurity")
+    assert parse_domain_query("immunology") == ("immunology", None)
+
+
+def test_mechanism_matching_no_substring_noise():
+    scores, matched = score_text_mechanisms("This clinical trial targets the European market using trustworthy methods.")
+    assert "game_incentives" not in scores
+
+    scores2, matched2 = score_text_mechanisms(
+        "Hebbian synaptic plasticity modifies connection weights through adaptive learning rules and spike propagation."
+    )
+    assert "adaptive_plasticity" in scores2
+    assert "signal_propagation" in scores2
+
+
+def test_analogy_evidence_and_hypothesis_pipeline():
+    papers_a = [
+        _make_paper(
+            "oa:a1",
+            "Synaptic Plasticity in Cortical Networks",
+            "Cortical circuits rely on Hebbian synaptic plasticity and sparse coding for adaptive learning. "
+            "However, plasticity stability remains a challenge under continuous noisy input.",
+            ["Neuroscience", "Synaptic plasticity", "Cortex"],
+            source="openalex",
+        ),
+        _make_paper(
+            "oa:a2",
+            "Sparse Signal Propagation in Neural Tissue",
+            "We demonstrate that spike propagation with lateral inhibition achieves efficient compression and low energy consumption.",
+            ["Neurophysiology", "Action potential", "Inhibition"],
+            source="openalex",
+        ),
+    ]
+    papers_b = [
+        _make_paper(
+            "oa:b1",
+            "Stabilizing Gradient Descent with Sparse Pruning",
+            "We propose a novel weight update rule using backpropagation and sparse pruning that significantly improves "
+            "adaptive learning stability under noisy input distributions.",
+            ["Machine learning", "Pruning", "Gradient descent"],
+            source="arxiv",
+        ),
+        _make_paper(
+            "oa:b2",
+            "Selective Attention Gating in Deep Transformers",
+            "Using attention gating and bottleneck compression, our model routes signals efficiently and reduces energy cost.",
+            ["Transformers", "Attention", "Compression"],
+            source="crossref",
+        ),
+    ]
+
+    corr = AnalogyCorrelationAgent().analyze(
+        domain_a="neuroscience",
+        domain_b="machine learning",
+        papers_a=papers_a,
+        papers_b=papers_b,
+        count_a=50000,
+        count_b=80000,
+        count_inter=120,
+    )
+    assert corr["domain_distance"] >= 0.8
+    assert corr["analogy_score"] > 0.3
+    assert corr["maturity_stage"] == "white-space"
+    assert len(corr["mechanism_matches"]) >= 2
+    assert len(corr["bridges"]) >= 1
+    assert any(n.group == "domain" for n in corr["graph_nodes"])
+    assert any(n.group == "topic" for n in corr["graph_nodes"])
+
+    claims, lim_method, contradictions = EvidenceNoveltyAgent().analyze(
+        domain_a="neuroscience",
+        domain_b="machine learning",
+        papers_a=papers_a,
+        papers_b=papers_b,
+        mechanism_matches=corr["mechanism_matches"],
+    )
+    assert len(claims) >= 3
+    assert len(lim_method) >= 1
+    assert lim_method[0].source_domain == "neuroscience"
+    assert lim_method[0].target_domain == "machine learning"
+
+    opps = HypothesisSynthesisAgent().synthesize(
+        domain_a="neuroscience",
+        domain_b="machine learning",
+        domain_distance=corr["domain_distance"],
+        analogy_score=corr["analogy_score"],
+        white_space_novelty=corr["white_space_novelty"],
+        opportunity_score=corr["opportunity_score"],
+        maturity_stage=corr["maturity_stage"],
+        intersection_count=120,
+        mechanism_matches=corr["mechanism_matches"],
+        bridges=corr["bridges"],
+        lim_method_pairs=lim_method,
+        intersection_papers=[],
+    )
+    assert len(opps) >= 1
+    assert opps[0].supporting_papers_a
+    assert opps[0].supporting_papers_b
+
+
+def test_bibtex_export_contains_real_entries():
+    ws = WorkspaceSession(
+        run_id="run-1",
+        query="neuroscience + machine learning",
+        sections=[ReportSection(title="Summary", content="Test summary", type="summary")],
+        raw_papers=[
+            {
+                "id": "openalex:W1",
+                "title": "Synaptic Plasticity and Learning",
+                "authors": [{"name": "Jane Doe"}],
+                "year": 2024,
+                "journal": "Nature Neuroscience",
+                "doi": "10.1038/test",
+                "url": "https://doi.org/10.1038/test",
+                "domain_label": "neuroscience",
+            }
+        ],
+    )
+    bib = ExportService.export(ws, "bibtex")
+    assert "@article{" in bib
+    assert "title = {Synaptic Plasticity and Learning}" in bib
+    assert "author = {Jane Doe}" in bib
+    assert "doi = {10.1038/test}" in bib
+
+
+def test_health_and_validation_endpoints():
+    import asyncio
+
+    async def _run():
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            r = await client.get("/health")
+            assert r.status_code == 200
+            assert r.json()["status"] == "healthy"
+
+            r_bad = await client.post("/api/v1/workflow/run", json={"query": "   "})
+            assert r_bad.status_code == 400
+
+    asyncio.run(_run())
