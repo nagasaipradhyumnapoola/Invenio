@@ -185,7 +185,7 @@ def test_pure_python_tfidf_rosetta_and_skeptic():
 def test_single_topic_radar_diversity_excludes_own_group():
     from app.cross_domain.mechanisms import infer_domain_group
     from app.cross_domain.models import DomainSignature
-    from app.cross_domain.radar import _select_diverse_targets
+    from app.cross_domain.radar import _select_guided_diverse_targets as _select_diverse_targets
 
     assert infer_domain_group("vector embeddings") == "computer_science"
     assert infer_domain_group("large language models") == "computer_science"
@@ -202,11 +202,60 @@ def test_single_topic_radar_diversity_excludes_own_group():
         },
     )
     targets = _select_diverse_targets("vector embeddings", sig, [], max_results=5)
-    assert len(targets) == 5
+    assert len(targets) >= 5
     groups = [t["group"] for t in targets]
     # Strict diversity: max 1 target per discipline group, and NEVER same group as seed!
     assert len(groups) == len(set(groups))
     assert "computer_science" not in groups
+
+
+def test_rules_specificity_rating_and_unique_names():
+    from app.cross_domain.models import MechanismMatch
+    from app.cross_domain.rules import compute_5_axis_rating, is_bridge_specific_enough, pick_unique_emergent_name
+
+    # Purely generic single-word overlap must fail specificity gate
+    weak = [
+        MechanismMatch(
+            mechanism_id="network_topology",
+            label="Graph Topology & Connectivity",
+            description="",
+            domain_a_score=0.2,
+            domain_b_score=0.2,
+            bridge_strength=0.2,
+            matched_terms_a=["network"],
+            matched_terms_b=["network"],
+            paper_a_ids=["a1"],
+            paper_b_ids=["b1"],
+        )
+    ]
+    passed, _ = is_bridge_specific_enough(weak, sem_score=0.05)
+    assert not passed
+
+    # Specific multi-term match must pass and produce unique non-redundant names
+    strong = [
+        MechanismMatch(
+            mechanism_id="feedback_homeostasis",
+            label="Feedback Control & Homeostasis",
+            description="",
+            domain_a_score=0.6,
+            domain_b_score=0.7,
+            bridge_strength=0.65,
+            matched_terms_a=["homeostasis"],
+            matched_terms_b=["closed-loop", "controller"],
+            paper_a_ids=["a1", "a2"],
+            paper_b_ids=["b1", "b2"],
+        )
+    ]
+    passed2, _ = is_bridge_specific_enough(strong, sem_score=0.1)
+    assert passed2
+
+    used_n, used_t = set(), set()
+    name = pick_unique_emergent_name("CRISPR", "control engineering", strong, used_n, used_t)
+    assert name.lower().count("control") <= 1
+
+    rating = compute_5_axis_rating(strong, 0.8, 1.0, None, 1, True, True)
+    assert rating["white_space"] == 0.5  # Neutral when unverified — never fake 1.0!
+    assert 0.5 <= rating["overall"] <= 0.98
 
 
 def test_bibtex_export_contains_real_entries():

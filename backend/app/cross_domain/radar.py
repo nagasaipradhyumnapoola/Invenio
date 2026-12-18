@@ -1,21 +1,12 @@
 """
-Single-Topic Interdisciplinary Discovery Radar.
+Single-Topic Interdisciplinary Discovery Radar (v2 — Rule-Guided + Live Agent Chain).
 
-Core product flow:
-  The user enters ONE research topic (e.g., "vector embeddings", "CRISPR gene editing",
-  "solid-state batteries", "large language models").
-
-  The engine automatically:
-    1. Decomposes the seed topic into its primary field, core mechanisms, concepts, and limitations.
-    2. Scouts DIVERSE distant disciplines (max 1 per discipline group!) via BOTH:
-       - Open-world Swanson ABC pivots (real OpenAlex B-term cross-field hits)
-       - Cross-disciplinary mechanism atlas
-    3. In parallel (rate-limit-safe Semaphore), builds a full interdisciplinary bridge dossier
-       for each possibility: real papers, intersection count & trend, shared citations,
-       how it works, what NEW interdisciplinary field it could lead to, Rosetta Stone,
-       and an honest Skeptic verdict (including where the analogy breaks).
-    4. Builds a clean non-overlapping radial constellation graph (seed at center,
-       possibilities evenly arranged around it).
+Streams real step-by-step execution events (AGY-style chain) showing:
+  1. analyze_seed          — Multi-source fetch (EuropePMC + arXiv + OpenAlex + Wikipedia) & mechanism extraction
+  2. plan_search           — Guided query planning (priors + Swanson ABC + atlas, strict diversity)
+  3. guided_search         — Targeted mechanism-anchored search across distant fields
+  4. score_and_prune       — Hard specificity gate (rejects buzzword collisions) + 5-axis rubric + unique names
+  5. audit_and_synthesize  — Rosetta Stone, Skeptic verdict, constellation graph, optional LLM upgrade
 """
 
 import asyncio
@@ -24,23 +15,21 @@ import logging
 import math
 import os
 import re
+import time
 import uuid
-from typing import Any, Dict, List, Literal, Optional, Tuple
+from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Set
 
 import httpx
 from pydantic import BaseModel, Field
 
-from app.core.config import settings
 from app.cross_domain.agents import (
     DomainScoutAgent,
     EvidenceNoveltyAgent,
-    MultiDomainResearchAgent,
     _best_excerpt,
     _compute_white_space_novelty,
     _domain_stop_words,
     build_domain_signature,
     fetch_intersection_trend,
-    fetch_openalex_count,
     find_shared_citations,
 )
 from app.cross_domain.critic import build_deterministic_rosetta, evaluate_skeptic_deterministic
@@ -59,35 +48,31 @@ from app.cross_domain.models import (
     SwansonBridge,
     YearTrendPoint,
 )
+from app.cross_domain.rules import (
+    MECHANISM_SEARCH_ANCHORS,
+    compute_5_axis_rating,
+    filter_specific_terms,
+    get_guided_targets,
+    is_bridge_specific_enough,
+    pick_unique_emergent_name,
+)
 from app.cross_domain.text_math import compute_tfidf_vectors, sparse_cosine
+from app.cross_domain.web_search import (
+    fetch_wikipedia_summary,
+    guided_multi_source_search,
+)
 from app.research.models import Paper
 
 logger = logging.getLogger(__name__)
 
 
-# Human-readable emergent field names when two mechanisms collide
-_EMERGENT_FIELD_TEMPLATES: Dict[str, List[str]] = {
-    "adaptive_plasticity": ["Adaptive {B} Dynamics", "Plasticity-Guided {A}"],
-    "signal_propagation": ["Bio-Inspired Signal {B}", "Dynamic Propagation {A}"],
-    "sparse_representation": ["Sparse Latent {B}", "Compressed Geometric {A}"],
-    "feedback_homeostasis": ["Closed-Loop Homeostatic {A}", "Self-Regulating {B} Control"],
-    "attention_gating": ["Selective Gating in {B}", "Attention-Driven {A}"],
-    "network_topology": ["Topological {A}–{B} Networks", "Connectomic {B} Architecture"],
-    "decentralized_swarm": ["Emergent Swarm {A}", "Decentralized {B} Intelligence"],
-    "stochastic_optimization": ["Evolutionary Landscape {A}", "Stochastic Search for {B}"],
-    "oscillation_sync": ["Resonant Phase-Synced {A}", "Oscillatory {B} Dynamics"],
-    "immune_anomaly": ["Immuno-Inspired {B} Defense", "Self/Non-Self {A} Monitoring"],
-    "diffusion_transport": ["Optimal-Transport {A}", "Diffusion-Driven {B} Synthesis"],
-    "phase_criticality": ["Critical-Regime {A}", "Phase-Transition {B} Science"],
-    "bayesian_inference": ["Active-Inference {B}", "Predictive Bayesian {A}"],
-    "error_redundancy": ["Fault-Tolerant Self-Repairing {A}", "Redundant Resilient {B}"],
-    "memory_retrieval": ["Associative Memory {B}", "Holographic Retrieval in {A}"],
-    "hierarchical_multiscale": ["Multi-Scale Compositional {A}", "Hierarchical {B} Systems"],
-    "game_incentives": ["Incentive-Aligned {A}", "Game-Theoretic {B} Design"],
-    "energy_thermodynamics": ["Metabolic / Low-Energy {A}", "Thermodynamic {B} Computing"],
-    "self_assembly": ["Self-Assembling {A}", "Morphogenetic {B} Engineering"],
-    "causal_intervention": ["Causal Mechanistic {B}", "Interventional {A} Science"],
-}
+class ChainStepEvent(BaseModel):
+    step_id: str
+    title: str
+    status: Literal["running", "done", "warning"]
+    summary: str = ""
+    details: List[str] = Field(default_factory=list)
+    duration_ms: int = 0
 
 
 class RadarNode(BaseModel):
@@ -115,7 +100,8 @@ class PossibilityCard(BaseModel):
     id: str
     target_domain: str
     discipline_group: str
-    source_channel: Literal["atlas", "swanson_abc", "hybrid"]
+    source_channel: Literal["guided", "atlas", "swanson_abc"]
+    search_query_used: str = ""
     emergent_topic_name: str
     headline: str
     why_it_connects: str
@@ -123,17 +109,19 @@ class PossibilityCard(BaseModel):
     what_it_could_become: str
     research_question: str
     potential_applications: List[str] = Field(default_factory=list)
+    rating_breakdown: Dict[str, float] = Field(default_factory=dict)
     domain_distance: float
     analogy_score: float
-    white_space_novelty: float
+    white_space_novelty: Optional[float] = None
     opportunity_score: float
-    existing_intersection_count: int
-    maturity_stage: Literal["white-space", "emerging", "active", "saturated"]
+    existing_intersection_count: Optional[int] = None
+    maturity_stage: Literal["white-space", "emerging", "active", "saturated", "unverified"]
     shared_mechanisms: List[MechanismMatch] = Field(default_factory=list)
     rosetta_stone: List[RosettaRow] = Field(default_factory=list)
     skeptic_verdict: SkepticVerdict
     shared_citations: List[SharedCitation] = Field(default_factory=list)
     intersection_trend: List[YearTrendPoint] = Field(default_factory=list)
+    wiki_context: Optional[Dict[str, str]] = None
     seed_excerpt: str = ""
     seed_paper_title: str = ""
     seed_paper_url: str = ""
@@ -146,84 +134,55 @@ class PossibilityCard(BaseModel):
 
 class TopicRadarResult(BaseModel):
     seed_topic: str
+    seed_wiki: Optional[Dict[str, str]] = None
     max_year: Optional[int] = None
     seed_signature: DomainSignature
     seed_limitations: List[str] = Field(default_factory=list)
     seed_papers: List[Paper] = Field(default_factory=list)
     possibilities: List[PossibilityCard] = Field(default_factory=list)
+    rejected_candidates: List[Dict[str, str]] = Field(default_factory=list)
     swanson_pivots: List[SwansonBridge] = Field(default_factory=list)
+    execution_chain: List[ChainStepEvent] = Field(default_factory=list)
     radar_nodes: List[RadarNode] = Field(default_factory=list)
     radar_edges: List[RadarEdge] = Field(default_factory=list)
     llm_enhanced: bool = False
     summary: Dict[str, Any] = Field(default_factory=dict)
 
 
-def _short_label(text: str, max_words: int = 3) -> str:
-    words = [w for w in text.strip().split() if w.lower() not in {"and", "of", "the", "for", "in"}]
-    return " ".join(words[:max_words]).title()
-
-
-def _name_emergent_topic(seed: str, target: str, top_mech: Optional[MechanismMatch]) -> str:
-    seed_short = _short_label(seed, 2)
-    target_short = _short_label(target, 2)
-    if top_mech and top_mech.mechanism_id in _EMERGENT_FIELD_TEMPLATES:
-        tpl = _EMERGENT_FIELD_TEMPLATES[top_mech.mechanism_id][0]
-        return tpl.format(A=seed_short, B=target_short)
-    return f"{seed_short}–{target_short} Synthesis"
-
-
-def _select_diverse_targets(
+def _select_guided_diverse_targets(
     seed_topic: str,
     sig_seed: DomainSignature,
     swanson_pivots: List[SwansonBridge],
     max_results: int = 5,
 ) -> List[Dict[str, str]]:
     """
-    Pick up to max_results maximally DIVERSE distant disciplines (max 1 per discipline group!).
-    Merges open-world Swanson ABC pivots with scored atlas domains.
+    Plan up to `max_results + 2` maximally diverse targets (extra buffer so we can
+    safely prune weak hits while still returning `max_results` strong cards!).
+    Strictly enforces max 1 target per discipline group and never the seed's own group.
     """
     seed_low = seed_topic.lower()
     seed_group = infer_domain_group(seed_topic)
     seed_fields_low = {f.lower() for f in sig_seed.top_fields}
     seed_tokens = set(re.findall(r"[a-zA-Z]{3,}", seed_low))
     mechs_seed = sig_seed.mechanism_scores
+    top_seed_mids = [m for m, _ in sorted(mechs_seed.items(), key=lambda x: x[1], reverse=True)[:4]]
 
-    candidates: List[Dict[str, Any]] = []
+    pool: List[Dict[str, Any]] = []
 
-    # 1. Atlas candidates ranked by mechanism overlap × distance bonus
-    for entry in DOMAIN_ATLAS:
-        dname = entry["domain"]
-        dlow = dname.lower()
-        dgroup = entry["group"]
-        if dlow in seed_low or seed_low in dlow:
+    # 1. High-precision guided priors (still searched live & verified against real papers!)
+    for t_domain, anchor in get_guided_targets(seed_topic):
+        t_group = infer_domain_group(t_domain)
+        if t_group == seed_group and seed_group != "general":
             continue
-        dtokens = set(re.findall(r"[a-zA-Z]{3,}", dlow))
-        if seed_tokens and dtokens and len(seed_tokens & dtokens) / max(1, len(seed_tokens | dtokens)) >= 0.34:
-            continue
-        # Strongly discourage staying in the same discipline group as the seed topic!
-        same_group = dgroup == seed_group and seed_group != "general"
-        if same_group:
-            continue
-
-        cand_mechs = set(entry["mechanisms"])
-        shared = [m for m in cand_mechs if mechs_seed.get(m, 0.0) > 0.05]
-        if mechs_seed and shared:
-            analogy = sum(mechs_seed[m] for m in shared) / max(1.0, min(len(cand_mechs), 4))
-            # Bonus for matching the seed topic's strongest mechanisms
-            top_seed = sorted(mechs_seed.items(), key=lambda x: x[1], reverse=True)[:3]
-            top_hit = sum(1 for m, _ in top_seed if m in cand_mechs)
-            score = min(1.0, analogy) + 0.15 * top_hit
-        else:
-            score = 0.20 + 0.05 * len(cand_mechs)
-        candidates.append({
-            "domain": dname,
-            "group": dgroup,
-            "channel": "atlas",
-            "score": score,
-            "swanson_b": "",
+        pool.append({
+            "domain": t_domain,
+            "group": t_group if t_group != "general" else f"guided_{t_domain[:10]}",
+            "channel": "guided",
+            "anchor": anchor,
+            "priority": 1.30,
         })
 
-    # 2. Open-world Swanson ABC pivots (real fields outside seed's OpenAlex field!)
+    # 2. Open-world Swanson ABC pivots (real OpenAlex fields outside seed's field)
     for sw in swanson_pivots:
         tf = sw.target_field.strip()
         if not tf or tf.lower() in seed_fields_low or tf.lower() in seed_low:
@@ -231,21 +190,50 @@ def _select_diverse_targets(
         tf_group = infer_domain_group(tf)
         if tf_group == seed_group and seed_group != "general":
             continue
-        candidates.append({
+        pool.append({
             "domain": tf.lower(),
-            "group": tf_group if tf_group != "general" else f"swanson_{tf.lower()[:12]}",
+            "group": tf_group if tf_group != "general" else f"sw_{tf.lower()[:10]}",
             "channel": "swanson_abc",
-            "score": 0.92,  # Reward genuinely open-world cross-field hits
-            "swanson_b": sw.b_term,
+            "anchor": sw.b_term,
+            "priority": 1.15,
         })
 
-    candidates.sort(key=lambda c: c["score"], reverse=True)
+    # 3. Atlas targets paired with a specific mechanism-guided search anchor
+    for entry in DOMAIN_ATLAS:
+        dname = entry["domain"]
+        dlow = dname.lower()
+        dgroup = entry["group"]
+        if dlow in seed_low or seed_low in dlow:
+            continue
+        if dgroup == seed_group and seed_group != "general":
+            continue
+        dtokens = set(re.findall(r"[a-zA-Z]{3,}", dlow))
+        if seed_tokens and dtokens and len(seed_tokens & dtokens) / max(1, len(seed_tokens | dtokens)) >= 0.34:
+            continue
 
-    # Enforce strict diversity: at most 1 possibility per discipline group
+        cand_mechs = set(entry["mechanisms"])
+        shared = [m for m in top_seed_mids if m in cand_mechs]
+        if not shared:
+            continue
+        best_mid = shared[0]
+        anchor = MECHANISM_SEARCH_ANCHORS.get(best_mid, "")
+        analogy = sum(mechs_seed.get(m, 0) for m in shared) / max(1.0, min(len(cand_mechs), 3))
+        pool.append({
+            "domain": dname,
+            "group": dgroup,
+            "channel": "atlas",
+            "anchor": anchor,
+            "priority": min(1.0, analogy) + 0.12 * len(shared),
+        })
+
+    pool.sort(key=lambda c: c["priority"], reverse=True)
+
+    # Strictly enforce max 1 per discipline group (allow up to max_results + 2 for pruning buffer)
     picked: List[Dict[str, str]] = []
-    used_groups = set()
-    used_domains = set()
-    for c in candidates:
+    used_groups: Set[str] = set()
+    used_domains: Set[str] = set()
+    cap = max_results + 2
+    for c in pool:
         if c["group"] in used_groups or c["domain"] in used_domains:
             continue
         used_groups.add(c["group"])
@@ -254,9 +242,9 @@ def _select_diverse_targets(
             "domain": c["domain"],
             "group": c["group"],
             "channel": c["channel"],
-            "swanson_b": c["swanson_b"],
+            "anchor": c["anchor"],
         })
-        if len(picked) >= max_results:
+        if len(picked) >= cap:
             break
 
     return picked
@@ -268,7 +256,6 @@ async def _optional_llm_polish_cards(
     llm_provider: Optional[str],
     llm_api_key: Optional[str],
 ) -> bool:
-    """Optionally enrich emergent topic names, headlines, and how-it-works using Gemini/OpenAI."""
     gemini_key = (llm_api_key if llm_provider == "gemini" else None) or os.getenv("GEMINI_API_KEY")
     openai_key = (llm_api_key if llm_provider == "openai" else None) or os.getenv("OPENAI_API_KEY")
 
@@ -291,16 +278,14 @@ async def _optional_llm_polish_cards(
             "mechanisms": [m.label for m in c.shared_mechanisms[:3]],
             "seed_paper": c.seed_paper_title,
             "target_paper": c.target_paper_title,
-            "intersection_count": c.existing_intersection_count,
+            "overall_rating": c.opportunity_score,
         }
         for c in cards
     ]
     prompt = (
-        f"A scientist entered ONE research topic: '{seed_topic}'. "
-        "Below are distinct interdisciplinary bridges found from real papers. "
-        "For EACH item, write sharper, specific, grounded JSON fields: "
-        '{"items": [{"id": str, "emergent_topic_name": str, "headline": str, "how_it_works": str, "what_it_could_become": str, "research_question": str}]}. '
-        "Keep each field crisp (1-2 sentences). Ground strictly in the papers/mechanisms given.\n"
+        f"You are a sharp scientific editor. A scientist entered ONE topic: '{seed_topic}'. "
+        "Rewrite each interdisciplinary bridge with crisp, concrete, non-repetitive prose grounded strictly in the provided evidence. "
+        'Return strict JSON: {"items": [{"id": str, "emergent_topic_name": str, "headline": str, "why_it_connects": str, "how_it_works": str, "what_it_could_become": str, "research_question": str}]}.\n'
         f"{json.dumps(summary_in)}"
     )
     try:
@@ -336,267 +321,408 @@ async def _optional_llm_polish_cards(
             card = by_id.get(item.get("id"))
             if not card:
                 continue
-            for field in ("emergent_topic_name", "headline", "how_it_works", "what_it_could_become", "research_question"):
+            for field in ("emergent_topic_name", "headline", "why_it_connects", "how_it_works", "what_it_could_become", "research_question"):
                 val = item.get(field)
                 if isinstance(val, str) and val.strip():
                     setattr(card, field, val.strip())
             card.skeptic_verdict.llm_powered = True
         return True
     except Exception as e:
-        logger.warning(f"Optional LLM card polish skipped ({provider}): {e}")
+        logger.warning(f"Optional LLM polish skipped ({provider}): {e}")
         return False
 
 
 class InterdisciplinaryRadar:
-    """Single-topic → diverse multi-field interdisciplinary discovery engine."""
+    """Rule-guided, multi-source single-topic discovery radar with live chain events."""
 
     def __init__(self):
         self.scout = DomainScoutAgent()
-        self.researcher = MultiDomainResearchAgent()
         self.evidencer = EvidenceNoveltyAgent()
 
-    async def explore(
+    async def explore_stream(
         self,
         topic: str,
         max_results: int = 5,
         max_year: Optional[int] = None,
         llm_provider: Optional[str] = None,
         llm_api_key: Optional[str] = None,
-    ) -> TopicRadarResult:
+    ) -> AsyncGenerator[Tuple[str, Any], None]:
+        """
+        Yields ("step", ChainStepEvent) live as each step runs, and finally
+        ("result", TopicRadarResult) when complete.
+        """
         seed = topic.strip()
         if not seed:
             raise ValueError("Research topic cannot be empty")
 
-        # 1. Fetch & decompose the scientist's ONE topic
-        seed_papers = await self.researcher.fetch_corpus(seed, limit=14, max_year=max_year)
+        chain: List[ChainStepEvent] = []
+
+        def emit_done(step: ChainStepEvent) -> Tuple[str, ChainStepEvent]:
+            chain.append(step)
+            return ("step", step)
+
+        # ── STEP 1: Decompose Seed Topic ───────────────────────────
+        t0 = time.time()
+        yield ("step", ChainStepEvent(step_id="analyze_seed", title=f'Understanding "{seed}"', status="running"))
+
+        seed_res, seed_wiki = await asyncio.gather(
+            guided_multi_source_search(seed, limit=14, max_year=max_year),
+            fetch_wikipedia_summary(seed),
+            return_exceptions=True,
+        )
+        if isinstance(seed_res, tuple):
+            seed_papers, _, seed_sources = seed_res
+        else:
+            seed_papers, seed_sources = [], {"europepmc": 0, "arxiv": 0, "openalex": 0}
+        wiki_data = seed_wiki if isinstance(seed_wiki, dict) else None
+
         sig_seed = build_domain_signature(seed, seed_papers)
         seed_claims = self.evidencer._extract_claims(seed_papers, seed)
         seed_limitations = [c.text for c in seed_claims if c.type in ("limitation", "future_work")][:5]
 
-        # 2. Discover open-world Swanson ABC pivots + select maximally diverse distant targets
-        swanson_pivots = await self.scout.discover_swanson_bridges(seed, sig_seed, max_year=max_year, limit=6)
-        targets = _select_diverse_targets(seed, sig_seed, swanson_pivots, max_results=max_results)
+        src_summary = ", ".join(f"{k} {v}" for k, v in seed_sources.items() if v > 0) or "limited sources"
+        step1_details = [
+            f"Retrieved {len(seed_papers)} papers with abstracts ({src_summary})",
+        ]
+        if wiki_data:
+            step1_details.append(f'Wikipedia context: "{wiki_data["title"]}"')
+        if sig_seed.top_mechanisms:
+            step1_details.append(f"Core mechanisms: {', '.join(sig_seed.top_mechanisms[:3])}")
+        if seed_limitations:
+            step1_details.append(f"Extracted {len(seed_limitations)} open limitation(s) from abstracts")
 
-        # 3. Fan out across all diverse targets with polite concurrency limit
-        sem = asyncio.Semaphore(2)
-        seed_vecs = compute_tfidf_vectors(
-            [f"{p.title} {p.abstract}" for p in seed_papers],
-            use_bigrams=True,
-            max_features=800,
+        yield emit_done(
+            ChainStepEvent(
+                step_id="analyze_seed",
+                title=f'Understanding "{seed}"',
+                status="done" if seed_papers else "warning",
+                summary=f"{len(seed_papers)} papers · {len(sig_seed.top_mechanisms)} mechanisms · {len(seed_limitations)} limitations",
+                details=step1_details,
+                duration_ms=int((time.time() - t0) * 1000),
+            )
         )
-        seed_paper_mechs = {p.id: score_text_mechanisms(f"{p.title} {p.abstract}") for p in seed_papers}
 
-        async def _build_card(target: Dict[str, str]) -> Optional[PossibilityCard]:
-            t_domain = target["domain"]
+        # ── STEP 2: Plan Guided Cross-Domain Searches ──────────────
+        t1 = time.time()
+        yield ("step", ChainStepEvent(step_id="plan_search", title="Planning guided cross-domain searches", status="running"))
+
+        swanson_pivots = await self.scout.discover_swanson_bridges(seed, sig_seed, max_year=max_year, limit=4)
+        targets = _select_guided_diverse_targets(seed, sig_seed, swanson_pivots, max_results=max_results)
+
+        step2_details = [
+            f"{t['domain'].title()} [{t['group'].replace('_', ' ')}] — query: \"{t['domain']} {t['anchor'][:35]}\" ({t['channel']})"
+            for t in targets
+        ]
+        yield emit_done(
+            ChainStepEvent(
+                step_id="plan_search",
+                title="Planning guided cross-domain searches",
+                status="done",
+                summary=f"{len(targets)} diverse fields queued (max 1 per discipline)",
+                details=step2_details,
+                duration_ms=int((time.time() - t1) * 1000),
+            )
+        )
+
+        # ── STEP 3: Guided Multi-Source Search ─────────────────────
+        t2 = time.time()
+        yield ("step", ChainStepEvent(step_id="guided_search", title="Searching distant literatures & Wikipedia", status="running"))
+
+        sem = asyncio.Semaphore(3)
+        fetched_bundles: List[Dict[str, Any]] = []
+
+        async def _fetch_target(tgt: Dict[str, str]) -> Optional[Dict[str, Any]]:
+            td = tgt["domain"]
+            anchor = tgt.get("anchor", "")
+            # Guided query uses mechanism anchor for high-precision papers!
+            guided_q = f"{td} {anchor}".strip() if anchor else td
             async with sem:
-                # Fetch target field papers + intersection papers + OpenAlex intersection count + trend
-                t_papers, inter_papers, inter_count, trend = await asyncio.gather(
-                    self.researcher.fetch_corpus(t_domain, limit=10, max_year=max_year),
-                    self.researcher.fetch_corpus(f"{seed} {t_domain}", limit=5, max_year=max_year),
-                    fetch_openalex_count(f"{seed} {t_domain}", max_year=max_year),
-                    fetch_intersection_trend(f"{seed} {t_domain}", max_year=max_year),
+                t_res, i_res, t_wiki, trend = await asyncio.gather(
+                    guided_multi_source_search(guided_q, limit=10, max_year=max_year),
+                    guided_multi_source_search(f"{seed} {td}", limit=5, max_year=max_year, prefer_epmc=True),
+                    fetch_wikipedia_summary(td),
+                    fetch_intersection_trend(f"{seed} {td}", max_year=max_year),
                     return_exceptions=True,
                 )
-                t_list = t_papers if isinstance(t_papers, list) else []
-                i_list = inter_papers if isinstance(inter_papers, list) else []
-                i_count = inter_count if isinstance(inter_count, int) else 0
-                t_trend = trend if isinstance(trend, list) else []
-
-                if not t_list:
-                    return None
-
-                # Remove exact duplicate seed papers from target list
-                seed_ids = {p.id for p in seed_papers}
-                seed_titles = {p.title.lower().strip() for p in seed_papers}
-                clean_t = [p for p in t_list if p.id not in seed_ids and p.title.lower().strip() not in seed_titles]
-                if not clean_t:
-                    clean_t = t_list
-
-                sig_t = build_domain_signature(t_domain, clean_t)
-                shared_cits = await find_shared_citations(seed_papers, clean_t, max_results=4)
-
-                # Compute domain distance
-                ca = {c.lower() for c in sig_seed.top_concepts}
-                cb = {c.lower() for c in sig_t.top_concepts}
-                c_jac = len(ca & cb) / max(1, len(ca | cb)) if (ca or cb) else 0.0
-                domain_distance = round(min(1.0, max(0.35, 1.0 - c_jac + 0.12)), 4)
-
-                # Shared universal mechanisms
-                t_paper_mechs = {p.id: score_text_mechanisms(f"{p.title} {p.abstract}") for p in clean_t}
-                mech_matches: List[MechanismMatch] = []
-                for mid, meta in MECHANISMS.items():
-                    sa = sig_seed.mechanism_scores.get(mid, 0.0)
-                    sb = sig_t.mechanism_scores.get(mid, 0.0)
-                    if sa > 0 and sb > 0:
-                        terms_a: set[str] = set()
-                        terms_b: set[str] = set()
-                        pa_ids, pb_ids = [], []
-                        for p in seed_papers:
-                            sc, mt = seed_paper_mechs[p.id]
-                            if mid in sc:
-                                pa_ids.append(p.id)
-                                terms_a.update(mt.get(mid, []))
-                        for p in clean_t:
-                            sc, mt = t_paper_mechs[p.id]
-                            if mid in sc:
-                                pb_ids.append(p.id)
-                                terms_b.update(mt.get(mid, []))
-                        mech_matches.append(
-                            MechanismMatch(
-                                mechanism_id=mid,
-                                label=meta["label"],
-                                description=meta["description"],
-                                domain_a_score=sa,
-                                domain_b_score=sb,
-                                bridge_strength=round(math.sqrt(sa * sb), 4),
-                                matched_terms_a=sorted(terms_a)[:6],
-                                matched_terms_b=sorted(terms_b)[:6],
-                                paper_a_ids=pa_ids[:5],
-                                paper_b_ids=pb_ids[:5],
-                            )
-                        )
-                mech_matches.sort(key=lambda m: m.bridge_strength, reverse=True)
-
-                # Find best single Seed Paper <-> Target Paper pair
-                stop_terms = _domain_stop_words(seed, t_domain)
-                docs_pair = [f"{p.title} {p.abstract}" for p in seed_papers] + [f"{p.title} {p.abstract}" for p in clean_t]
-                vecs_pair = compute_tfidf_vectors(docs_pair, extra_stop=stop_terms, use_bigrams=True, max_features=800)
-                va = vecs_pair[: len(seed_papers)]
-                vb = vecs_pair[len(seed_papers) :]
-
-                best_score = -1.0
-                best_pa = seed_papers[0] if seed_papers else None
-                best_pb = clean_t[0]
-                best_sem = 0.0
-                for i, pa in enumerate(seed_papers):
-                    sa_m = seed_paper_mechs[pa.id][0]
-                    for j, pb in enumerate(clean_t):
-                        sb_m = t_paper_mechs[pb.id][0]
-                        shared_m = [m for m in sa_m if m in sb_m]
-                        sem_score = sparse_cosine(va[i], vb[j]) if (i < len(va) and j < len(vb)) else 0.0
-                        ms = sum(math.sqrt(sa_m[m] * sb_m[m]) for m in shared_m) / max(1.5, len(shared_m) * 0.7) if shared_m else 0.0
-                        comb = 0.65 * min(1.0, ms) + 0.35 * min(1.0, sem_score * 2.5)
-                        if comb > best_score:
-                            best_score, best_pa, best_pb, best_sem = comb, pa, pb, sem_score
-
-                # Corpus-level analogy score
-                all_mids = list(MECHANISMS.keys())
-                mva = [sig_seed.mechanism_scores.get(m, 0.0) for m in all_mids]
-                mvb = [sig_t.mechanism_scores.get(m, 0.0) for m in all_mids]
-                na = math.sqrt(sum(x * x for x in mva))
-                nb = math.sqrt(sum(x * x for x in mvb))
-                mech_cos = sum(x * y for x, y in zip(mva, mvb)) / (na * nb) if (na > 0 and nb > 0) else 0.0
-                analogy_score = round(min(1.0, 0.55 * mech_cos + 0.35 * max(0.0, best_score) + min(0.12, len(shared_cits) * 0.04)), 4)
-
-                # If OpenAlex returned 0 on count lookup AND returned intersection papers, avoid false 0
-                if i_count == 0 and len(i_list) > 0:
-                    i_count = len(i_list)
-                white_space, maturity = _compute_white_space_novelty(i_count)
-                synergy = math.sqrt(max(0.0, domain_distance * max(0.05, analogy_score)))
-                opp_score = round(min(1.0, 0.58 * synergy + 0.42 * white_space * (0.35 + 0.65 * analogy_score)), 4)
-
-                # Limitation -> method match check
-                t_claims = self.evidencer._extract_claims(clean_t, t_domain)
-                lim_pairs = self.evidencer._match_limitations_to_methods(seed_claims + t_claims, seed, t_domain)
-
-                rosetta = build_deterministic_rosetta(seed, t_domain, mech_matches[:4])
-                verdict = evaluate_skeptic_deterministic(
-                    domain_a=seed,
-                    domain_b=t_domain,
-                    domain_distance=domain_distance,
-                    analogy_score=analogy_score,
-                    intersection_count=i_count,
-                    maturity_stage=maturity,
-                    mechanism_matches=mech_matches,
-                    shared_citations=shared_cits,
-                    lim_method_pairs=lim_pairs,
-                    papers_a=seed_papers,
-                    papers_b=clean_t,
-                )
-
-                top_m = mech_matches[0] if mech_matches else None
-                emergent_name = _name_emergent_topic(seed, t_domain, top_m)
-
-                if top_m:
-                    ta = ", ".join(top_m.matched_terms_a[:3]) or seed
-                    tb = ", ".join(top_m.matched_terms_b[:3]) or t_domain
-                    why = (
-                        f"Both '{seed}' ({ta}) and '{t_domain}' ({tb}) solve the same structural problem: "
-                        f"{top_m.label}."
-                    )
-                    if shared_cits:
-                        why += f" They even cite {len(shared_cits)} shared foundational work(s)."
-                    how = (
-                        f"Transfer the framing of {top_m.label.lower()} from '{t_domain}' into '{seed}'. "
-                        f"For example, '{best_pb.title[:70]}' uses mechanisms analogous to '{best_pa.title[:70]}' "
-                        f"(structural analogy {analogy_score:.0%}, abstract cosine {best_sem:.2f})."
-                    )
-                    if lim_pairs:
-                        how += f" Potential direct fix: {lim_pairs[0].rationale}"
-                    what_next = (
-                        f"Combining these could seed a new line of inquiry in **{emergent_name}**, "
-                        f"currently at the **{maturity}** stage ({i_count:,} OpenAlex works indexed together)."
-                    )
-                    rq = (
-                        f"Can applying '{top_m.label}' principles from {t_domain} (e.g. {tb}) unlock new capabilities "
-                        f"or solve open bottlenecks in {seed} (e.g. {ta})?"
-                    )
-                    apps = [
-                        f"{emergent_name} framework or algorithm",
-                        f"Cross-domain benchmark uniting {seed} & {t_domain}",
-                        f"New grant/paper angle ({maturity} space)",
-                    ]
+                if isinstance(t_res, tuple):
+                    t_papers, _, t_src = t_res
                 else:
-                    why = f"Open-world semantic bridge between '{seed}' and '{t_domain}' via abstract term overlap (cosine {best_sem:.2f})."
-                    how = f"Explore whether concepts from '{best_pb.title[:70]}' transfer to '{best_pa.title[:70]}'."
-                    what_next = f"Early-stage exploratory intersection ({i_count:,} indexed works, {maturity})."
-                    rq = f"Which shared mathematical bottleneck links {seed} with {t_domain}?"
-                    apps = [f"{emergent_name} scoping study", "Cross-field literature synthesis"]
+                    t_papers, t_src = [], {}
+                # If anchored query returned too few, broaden once to the target field itself
+                if len(t_papers) < 3 and anchor:
+                    fb = await guided_multi_source_search(td, limit=8, max_year=max_year)
+                    t_papers = (t_papers + fb[0])[:10]
+                    t_src = fb[2]
 
-                top_terms_a = top_m.matched_terms_a[:3] if top_m else []
-                top_terms_b = top_m.matched_terms_b[:3] if top_m else []
+                if isinstance(i_res, tuple):
+                    i_papers, oa_inter_count, _ = i_res
+                else:
+                    i_papers, oa_inter_count = [], None
 
-                return PossibilityCard(
+                return {
+                    "target": tgt,
+                    "query_used": guided_q,
+                    "target_papers": t_papers,
+                    "target_sources": t_src,
+                    "inter_papers": i_papers,
+                    "inter_count": oa_inter_count,  # None when OpenAlex didn't respond!
+                    "wiki": t_wiki if isinstance(t_wiki, dict) else None,
+                    "trend": trend if isinstance(trend, list) else [],
+                }
+
+        raw_bundles = await asyncio.gather(*[_fetch_target(t) for t in targets], return_exceptions=True)
+        for b in raw_bundles:
+            if isinstance(b, dict):
+                fetched_bundles.append(b)
+
+        total_t_papers = sum(len(b["target_papers"]) for b in fetched_bundles)
+        wiki_hits = sum(1 for b in fetched_bundles if b["wiki"])
+        step3_details = [
+            f"{b['target']['domain'].title()}: {len(b['target_papers'])} papers"
+            + (f", {b['inter_count']:,} OpenAlex A∩B" if b["inter_count"] is not None else ", count unverified")
+            + (" · Wiki ✓" if b["wiki"] else "")
+            for b in fetched_bundles
+        ]
+        yield emit_done(
+            ChainStepEvent(
+                step_id="guided_search",
+                title="Searching distant literatures & Wikipedia",
+                status="done" if total_t_papers else "warning",
+                summary=f"{total_t_papers} target papers · {wiki_hits} Wikipedia summaries",
+                details=step3_details,
+                duration_ms=int((time.time() - t2) * 1000),
+            )
+        )
+
+        # ── STEP 4: Apply Strict Rules, 5-Axis Rating & Prune ──────
+        t3 = time.time()
+        yield ("step", ChainStepEvent(step_id="score_and_prune", title="Scoring candidates & pruning weak matches", status="running"))
+
+        seed_paper_mechs = {p.id: score_text_mechanisms(f"{p.title} {p.abstract}") for p in seed_papers}
+        seed_ids = {p.id for p in seed_papers}
+        seed_titles = {p.title.lower().strip() for p in seed_papers}
+
+        candidate_cards: List[PossibilityCard] = []
+        rejected: List[Dict[str, str]] = []
+        used_names: Set[str] = set()
+        used_templates: Set[str] = set()
+
+        for bundle in fetched_bundles:
+            tgt = bundle["target"]
+            td = tgt["domain"]
+            t_list = [
+                p for p in bundle["target_papers"]
+                if p.id not in seed_ids and p.title.lower().strip() not in seed_titles
+            ]
+            if not t_list:
+                rejected.append({"domain": td, "reason": "No distinct real papers retrieved for target field."})
+                continue
+
+            sig_t = build_domain_signature(td, t_list)
+            shared_cits = await find_shared_citations(seed_papers, t_list, max_results=4)
+
+            ca = {c.lower() for c in sig_seed.top_concepts}
+            cb = {c.lower() for c in sig_t.top_concepts}
+            c_jac = len(ca & cb) / max(1, len(ca | cb)) if (ca or cb) else 0.0
+            domain_distance = round(min(1.0, max(0.55, 1.0 - c_jac + 0.12)), 4)
+
+            # Shared universal mechanisms
+            t_paper_mechs = {p.id: score_text_mechanisms(f"{p.title} {p.abstract}") for p in t_list}
+            mech_matches: List[MechanismMatch] = []
+            for mid, meta in MECHANISMS.items():
+                sa = sig_seed.mechanism_scores.get(mid, 0.0)
+                sb = sig_t.mechanism_scores.get(mid, 0.0)
+                if sa > 0 and sb > 0:
+                    terms_a: Set[str] = set()
+                    terms_b: Set[str] = set()
+                    pa_ids, pb_ids = [], []
+                    for p in seed_papers:
+                        sc, mt = seed_paper_mechs[p.id]
+                        if mid in sc:
+                            pa_ids.append(p.id)
+                            terms_a.update(mt.get(mid, []))
+                    for p in t_list:
+                        sc, mt = t_paper_mechs[p.id]
+                        if mid in sc:
+                            pb_ids.append(p.id)
+                            terms_b.update(mt.get(mid, []))
+                    mech_matches.append(
+                        MechanismMatch(
+                            mechanism_id=mid,
+                            label=meta["label"],
+                            description=meta["description"],
+                            domain_a_score=sa,
+                            domain_b_score=sb,
+                            bridge_strength=round(math.sqrt(sa * sb), 4),
+                            matched_terms_a=sorted(terms_a)[:6],
+                            matched_terms_b=sorted(terms_b)[:6],
+                            paper_a_ids=pa_ids[:5],
+                            paper_b_ids=pb_ids[:5],
+                        )
+                    )
+            mech_matches.sort(key=lambda m: m.bridge_strength, reverse=True)
+
+            # Best Seed Paper <-> Target Paper match
+            stop_terms = _domain_stop_words(seed, td)
+            docs_pair = [f"{p.title} {p.abstract}" for p in seed_papers] + [f"{p.title} {p.abstract}" for p in t_list]
+            vecs_pair = compute_tfidf_vectors(docs_pair, extra_stop=stop_terms, use_bigrams=True, max_features=800)
+            va = vecs_pair[: len(seed_papers)]
+            vb = vecs_pair[len(seed_papers) :]
+
+            best_score = -1.0
+            best_pa = seed_papers[0] if seed_papers else None
+            best_pb = t_list[0]
+            best_sem = 0.0
+            for i, pa in enumerate(seed_papers):
+                sa_m = seed_paper_mechs[pa.id][0]
+                for j, pb in enumerate(t_list):
+                    sb_m = t_paper_mechs[pb.id][0]
+                    shared_m = [m for m in sa_m if m in sb_m]
+                    sem_score = sparse_cosine(va[i], vb[j]) if (i < len(va) and j < len(vb)) else 0.0
+                    ms = sum(math.sqrt(sa_m[m] * sb_m[m]) for m in shared_m) / max(1.5, len(shared_m) * 0.7) if shared_m else 0.0
+                    comb = 0.65 * min(1.0, ms) + 0.35 * min(1.0, sem_score * 2.5)
+                    if comb > best_score:
+                        best_score, best_pa, best_pb, best_sem = comb, pa, pb, sem_score
+
+            # Hard quality gate! Reject pure generic buzzword overlap
+            passed, gate_reason = is_bridge_specific_enough(mech_matches, best_sem)
+            if not passed:
+                rejected.append({"domain": td, "reason": gate_reason})
+                continue
+
+            # Honest intersection count (NEVER fake 0 on API 429!)
+            raw_inter_count: Optional[int] = bundle["inter_count"]
+            if raw_inter_count is not None:
+                ws_novelty, maturity = _compute_white_space_novelty(raw_inter_count)
+            else:
+                ws_novelty, maturity = None, "unverified"
+
+            # Limitation -> method check
+            t_claims = self.evidencer._extract_claims(t_list, td)
+            lim_pairs = self.evidencer._match_limitations_to_methods(seed_claims + t_claims, seed, td)
+
+            # 5-axis auditable rating rubric
+            dual_evidence = min(1.0, (len(seed_papers) / 10.0) * 0.3 + (len(t_list) / 8.0) * 0.3 + max(0.0, best_score) * 0.4)
+            rating = compute_5_axis_rating(
+                mechanism_matches=mech_matches,
+                dual_paper_evidence=dual_evidence,
+                domain_distance=domain_distance,
+                white_space_novelty=ws_novelty,
+                shared_citations_count=len(shared_cits),
+                has_limitation_fix=bool(lim_pairs),
+                wiki_context_hit=bool(bundle["wiki"]),
+            )
+            opp_score = rating["overall"]
+            analogy_score = rating["mechanism_specificity"]
+
+            # Unique non-repetitive emergent field name
+            emergent_name = pick_unique_emergent_name(seed, td, mech_matches, used_names, used_templates)
+
+            rosetta = build_deterministic_rosetta(seed, td, mech_matches[:4])
+            verdict = evaluate_skeptic_deterministic(
+                domain_a=seed,
+                domain_b=td,
+                domain_distance=domain_distance,
+                analogy_score=analogy_score,
+                intersection_count=raw_inter_count or 0,
+                maturity_stage=maturity if maturity != "unverified" else "emerging",
+                mechanism_matches=mech_matches,
+                shared_citations=shared_cits,
+                lim_method_pairs=lim_pairs,
+                papers_a=seed_papers,
+                papers_b=t_list,
+            )
+
+            top_m = mech_matches[0] if mech_matches else None
+            if top_m:
+                ta_spec = filter_specific_terms(top_m.matched_terms_a)[:3] or top_m.matched_terms_a[:3]
+                tb_spec = filter_specific_terms(top_m.matched_terms_b)[:3] or top_m.matched_terms_b[:3]
+                ta_str = ", ".join(ta_spec) or seed
+                tb_str = ", ".join(tb_spec) or td
+                why = f"Both '{seed}' ({ta_str}) and '{td}' ({tb_str}) rely on {top_m.label}."
+                if shared_cits:
+                    why += f" Backed by {len(shared_cits)} shared foundational citation(s)."
+                how = (
+                    f"Adapt {td}'s approach to {top_m.label.lower()} — e.g. principles from '{best_pb.title[:68]}' — "
+                    f"into '{seed}' (guided query: \"{bundle['query_used']}\")."
+                )
+                if lim_pairs:
+                    how += f" Direct bottleneck match: {lim_pairs[0].rationale}"
+                inter_note = f"{raw_inter_count:,} OpenAlex works indexed together ({maturity})" if raw_inter_count is not None else "OpenAlex count unverified (API limit)"
+                what_next = f"Could evolve into **{emergent_name}** — currently {inter_note}."
+                rq = f"Can {td} methods for '{top_m.label}' ({tb_str}) unlock new capabilities in {seed} ({ta_str})?"
+                apps = [f"{emergent_name} method or model", f"Cross-domain benchmark ({seed} × {td})", f"High-novelty paper direction"]
+            else:
+                why = f"Semantic analogy (cosine {best_sem:.2f}) connecting '{seed}' and '{td}' across distinct literatures."
+                how = f"Test whether ideas in '{best_pb.title[:68]}' generalize to '{best_pa.title[:68]}'."
+                what_next = f"Early-stage exploratory direction toward **{emergent_name}**."
+                rq = f"Which concrete failure mode in {seed} mirrors a solved problem in {td}?"
+                apps = [f"{emergent_name} scoping study"]
+
+            top_ta = top_m.matched_terms_a[:3] if top_m else []
+            top_tb = top_m.matched_terms_b[:3] if top_m else []
+            candidate_cards.append(
+                PossibilityCard(
                     id=f"poss_{uuid.uuid4().hex[:8]}",
-                    target_domain=t_domain,
-                    discipline_group=target["group"],
-                    source_channel="swanson_abc" if target["channel"] == "swanson_abc" else "atlas",
+                    target_domain=td,
+                    discipline_group=tgt["group"],
+                    source_channel=tgt["channel"],
+                    search_query_used=bundle["query_used"],
                     emergent_topic_name=emergent_name,
-                    headline=f"{seed.title()} + {t_domain.title()} → {emergent_name}",
+                    headline=f"{seed.title()} × {td.title()} → {emergent_name}",
                     why_it_connects=why,
                     how_it_works=how,
                     what_it_could_become=what_next,
                     research_question=rq,
                     potential_applications=apps,
+                    rating_breakdown=rating,
                     domain_distance=domain_distance,
                     analogy_score=analogy_score,
-                    white_space_novelty=white_space,
+                    white_space_novelty=ws_novelty,
                     opportunity_score=opp_score,
-                    existing_intersection_count=i_count,
+                    existing_intersection_count=raw_inter_count,
                     maturity_stage=maturity,
                     shared_mechanisms=mech_matches[:4],
                     rosetta_stone=rosetta,
                     skeptic_verdict=verdict,
                     shared_citations=shared_cits,
-                    intersection_trend=t_trend,
-                    seed_excerpt=_best_excerpt(best_pa.abstract or best_pa.title, top_terms_a) if best_pa else "",
+                    intersection_trend=bundle["trend"],
+                    wiki_context=bundle["wiki"],
+                    seed_excerpt=_best_excerpt(best_pa.abstract or best_pa.title, top_ta) if best_pa else "",
                     seed_paper_title=best_pa.title if best_pa else "",
                     seed_paper_url=best_pa.url if best_pa else "",
-                    target_excerpt=_best_excerpt(best_pb.abstract or best_pb.title, top_terms_b),
+                    target_excerpt=_best_excerpt(best_pb.abstract or best_pb.title, top_tb),
                     target_paper_title=best_pb.title,
                     target_paper_url=best_pb.url,
-                    target_papers=clean_t[:6],
-                    intersection_papers=i_list[:4],
+                    target_papers=t_list[:6],
+                    intersection_papers=bundle["inter_papers"][:4],
                 )
+            )
 
-        built = await asyncio.gather(*[_build_card(t) for t in targets], return_exceptions=True)
-        cards = [c for c in built if isinstance(c, PossibilityCard)]
-        cards.sort(key=lambda c: c.opportunity_score, reverse=True)
+        candidate_cards.sort(key=lambda c: c.opportunity_score, reverse=True)
+        cards = candidate_cards[:max_results]
 
-        # Optional LLM polish on all possibility cards in ONE fast batch call
+        step4_details = [f"Kept {len(cards)} verified diverse possibilities (top: {cards[0].emergent_topic_name} · {int(cards[0].opportunity_score * 100)}%)" if cards else "No candidates passed specificity rules"]
+        for rej in rejected:
+            step4_details.append(f"Rejected {rej['domain'].title()}: {rej['reason']}")
+
+        yield emit_done(
+            ChainStepEvent(
+                step_id="score_and_prune",
+                title="Scoring candidates & pruning weak matches",
+                status="done" if cards else "warning",
+                summary=f"Kept {len(cards)} · rejected {len(rejected)} weak hit(s)",
+                details=step4_details,
+                duration_ms=int((time.time() - t3) * 1000),
+            )
+        )
+
+        # ── STEP 5: Synthesize & Optional LLM Polish ───────────────
+        t4 = time.time()
+        yield ("step", ChainStepEvent(step_id="audit_and_synthesize", title="Auditing evidence & building Rosetta Stone", status="running"))
+
         llm_enhanced = await _optional_llm_polish_cards(seed, cards, llm_provider, llm_api_key)
 
-        # 4. Build guaranteed non-overlapping radial constellation graph
         nodes: List[RadarNode] = [
             RadarNode(
                 id="seed",
@@ -615,7 +741,7 @@ class InterdisciplinaryRadar:
             angle = -math.pi / 2 + (2 * math.pi * idx) / n_cards
             nx = round(radius * math.cos(angle), 1)
             ny = round(radius * math.sin(angle), 1)
-            top_mech_lbl = card.shared_mechanisms[0].label if card.shared_mechanisms else "Analogy Bridge"
+            top_mech_lbl = card.shared_mechanisms[0].label if card.shared_mechanisms else "Analogy"
             nodes.append(
                 RadarNode(
                     id=card.id,
@@ -640,28 +766,76 @@ class InterdisciplinaryRadar:
                 )
             )
 
+        strong_cnt = sum(1 for c in cards if c.skeptic_verdict.verdict == "Strong Isomorphism")
+        prom_cnt = sum(1 for c in cards if c.skeptic_verdict.verdict == "Promising — Needs Test")
+        weak_cnt = sum(1 for c in cards if c.skeptic_verdict.verdict == "Weak Metaphor")
+
+        yield emit_done(
+            ChainStepEvent(
+                step_id="audit_and_synthesize",
+                title="Auditing evidence & building Rosetta Stone",
+                status="done",
+                summary=f"{strong_cnt} Strong · {prom_cnt} Promising · {weak_cnt} Weak" + (" · LLM-refined" if llm_enhanced else ""),
+                details=[
+                    f"Built {sum(len(c.rosetta_stone) for c in cards)} Rosetta Stone mapping rows",
+                    f"Mapped {len(cards)} unique non-overlapping emerging fields",
+                    "LLM prose refinement enabled" if llm_enhanced else "Deterministic mode (add Gemini/OpenAI key in Settings for deeper critique)",
+                ],
+                duration_ms=int((time.time() - t4) * 1000),
+            )
+        )
+
         summary = {
             "seed_topic": seed,
             "possibilities_found": len(cards),
+            "rejected_count": len(rejected),
             "discipline_groups_covered": len({c.discipline_group for c in cards}),
-            "white_space_count": sum(1 for c in cards if c.maturity_stage == "white-space"),
-            "emerging_count": sum(1 for c in cards if c.maturity_stage == "emerging"),
-            "strong_isomorphisms": sum(1 for c in cards if c.skeptic_verdict.verdict == "Strong Isomorphism"),
+            "strong_isomorphisms": strong_cnt,
+            "promising_count": prom_cnt,
+            "weak_count": weak_cnt,
             "shared_citations_total": sum(len(c.shared_citations) for c in cards),
             "max_year": max_year,
             "llm_enhanced": llm_enhanced,
         }
 
-        return TopicRadarResult(
-            seed_topic=seed,
-            max_year=max_year,
-            seed_signature=sig_seed,
-            seed_limitations=seed_limitations,
-            seed_papers=seed_papers[:8],
-            possibilities=cards,
-            swanson_pivots=swanson_pivots,
-            radar_nodes=nodes,
-            radar_edges=edges,
-            llm_enhanced=llm_enhanced,
-            summary=summary,
+        yield (
+            "result",
+            TopicRadarResult(
+                seed_topic=seed,
+                seed_wiki=wiki_data,
+                max_year=max_year,
+                seed_signature=sig_seed,
+                seed_limitations=seed_limitations,
+                seed_papers=seed_papers[:8],
+                possibilities=cards,
+                rejected_candidates=rejected,
+                swanson_pivots=swanson_pivots,
+                execution_chain=chain,
+                radar_nodes=nodes,
+                radar_edges=edges,
+                llm_enhanced=llm_enhanced,
+                summary=summary,
+            ),
         )
+
+    async def explore(
+        self,
+        topic: str,
+        max_results: int = 5,
+        max_year: Optional[int] = None,
+        llm_provider: Optional[str] = None,
+        llm_api_key: Optional[str] = None,
+    ) -> TopicRadarResult:
+        final_result: Optional[TopicRadarResult] = None
+        async for evt_type, payload in self.explore_stream(
+            topic=topic,
+            max_results=max_results,
+            max_year=max_year,
+            llm_provider=llm_provider,
+            llm_api_key=llm_api_key,
+        ):
+            if evt_type == "result":
+                final_result = payload
+        if final_result is None:
+            raise RuntimeError("Discovery stream ended without producing a result.")
+        return final_result

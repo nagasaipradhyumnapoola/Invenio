@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Optional
+import json
 
 from app.schemas.correlation import CorrelationRequest
 from app.correlation.models import CorrelationResponse
@@ -42,6 +44,38 @@ async def explore_topic(request: ExploreTopicRequest) -> TopicRadarResult:
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/explore/stream")
+async def explore_topic_stream(request: ExploreTopicRequest):
+    """
+    Live SSE stream yielding AGY-style vertical agent chain steps in real time,
+    followed by the final verified TopicRadarResult.
+    """
+    async def event_gen():
+        radar = InterdisciplinaryRadar()
+        try:
+            async for evt_type, payload in radar.explore_stream(
+                topic=request.topic,
+                max_results=request.max_results,
+                max_year=request.max_year,
+                llm_provider=request.llm_provider,
+                llm_api_key=request.llm_api_key,
+            ):
+                data = payload.model_dump() if hasattr(payload, "model_dump") else payload
+                yield f"event: {evt_type}\ndata: {json.dumps(data)}\n\n"
+        except Exception as e:
+            yield f"event: error\ndata: {json.dumps({'detail': str(e)})}\n\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 class CrossDomainRequest(BaseModel):

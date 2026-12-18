@@ -64,6 +64,65 @@ export async function startWorkflow(
   return response.json()
 }
 
+export async function exploreTopicStream(
+  topic: string,
+  extras: { maxResults?: number; maxYear?: number | null; llmProvider?: string; llmApiKey?: string },
+  onStep: (step: any) => void
+): Promise<any> {
+  const url = `${API_BASE_URL}${API_PREFIX}/correlation/explore/stream`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      topic,
+      max_results: extras?.maxResults ?? 5,
+      max_year: extras?.maxYear || null,
+      llm_provider: extras?.llmProvider || null,
+      llm_api_key: extras?.llmApiKey || null,
+    }),
+  })
+  if (!response.ok || !response.body) {
+    // Graceful fallback to non-streaming endpoint if proxy blocks SSE
+    return exploreTopic(topic, extras)
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let finalResult: any = null
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const blocks = buffer.split('\n\n')
+    buffer = blocks.pop() || ''
+
+    for (const block of blocks) {
+      let eventType = 'message'
+      let dataStr = ''
+      for (const line of block.split('\n')) {
+        if (line.startsWith('event:')) eventType = line.slice(6).trim()
+        else if (line.startsWith('data:')) dataStr += line.slice(5).trim()
+      }
+      if (!dataStr) continue
+      const parsed = JSON.parse(dataStr)
+      if (eventType === 'step') {
+        onStep(parsed)
+      } else if (eventType === 'result') {
+        finalResult = parsed
+      } else if (eventType === 'error') {
+        throw new Error(parsed.detail || 'Discovery failed')
+      }
+    }
+  }
+
+  if (!finalResult) {
+    throw new Error('Discovery stream closed before returning results.')
+  }
+  return finalResult
+}
+
 export async function exploreTopic(
   topic: string,
   extras?: { maxResults?: number; maxYear?: number | null; llmProvider?: string; llmApiKey?: string }

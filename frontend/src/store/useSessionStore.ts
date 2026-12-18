@@ -64,6 +64,7 @@ interface SessionState {
   savedSessions: SavedDiscoverySummary[]
   radarResult: any | null
   selectedPossibilityId: string | null
+  chainSteps: any[]
   packages: {
     researchPackage: any
     correlationPackage: any
@@ -96,6 +97,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
   savedSessions: loadHistory(),
   radarResult: null,
   selectedPossibilityId: null,
+  chainSteps: [],
   packages: null,
   activeInspectorNode: null,
   plannerStatus: {},
@@ -178,17 +180,32 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       activeSessionId: null,
       radarResult: null,
       selectedPossibilityId: null,
+      chainSteps: [],
       packages: null,
     })
 
     try {
-      const { exploreTopic } = await import('../lib/api')
-      const radar = await exploreTopic(topic, {
-        maxResults: 5,
-        maxYear,
-        llmProvider: llmProvider !== 'none' ? llmProvider : undefined,
-        llmApiKey: llmProvider !== 'none' && llmApiKey ? llmApiKey : undefined,
-      })
+      const { exploreTopicStream } = await import('../lib/api')
+      const radar = await exploreTopicStream(
+        topic,
+        {
+          maxResults: 5,
+          maxYear,
+          llmProvider: llmProvider !== 'none' ? llmProvider : undefined,
+          llmApiKey: llmProvider !== 'none' && llmApiKey ? llmApiKey : undefined,
+        },
+        (step) => {
+          set((state) => {
+            const existingIdx = state.chainSteps.findIndex((s) => s.step_id === step.step_id)
+            if (existingIdx >= 0) {
+              const next = [...state.chainSteps]
+              next[existingIdx] = step
+              return { chainSteps: next }
+            }
+            return { chainSteps: [...state.chainSteps, step] }
+          })
+        }
+      )
 
       const possibilities: any[] = radar.possibilities || []
       const firstId = possibilities[0]?.id || null
