@@ -85,10 +85,9 @@ export function Workspace() {
   }
 
   return (
-    <div className="flex h-full bg-background relative overflow-hidden text-foreground">
-      
-      {/* Top Navigation */}
-      <header className="absolute top-0 left-0 right-0 z-20 px-8 py-4 bg-background/80 backdrop-blur-md border-b flex items-center justify-between">
+    <div className="flex flex-col h-full bg-background relative overflow-hidden text-foreground">
+      {/* Stacked non-overlapping header */}
+      <header className="shrink-0 z-20 px-6 py-4 bg-background border-b flex items-center justify-between">
         <div className="flex items-center gap-3">
           <div className="p-2 bg-primary/10 rounded-lg text-primary">
             <FileText className="w-5 h-5" />
@@ -113,7 +112,7 @@ export function Workspace() {
       </header>
 
       {/* Main Document Editor */}
-      <main className="flex-1 overflow-y-auto pt-24 custom-scrollbar">
+      <main className="flex-1 overflow-y-auto custom-scrollbar">
         <DocumentEditor sections={workspace.sections} />
       </main>
 

@@ -7,9 +7,41 @@ from app.correlation.models import CorrelationResponse
 from app.correlation.service import CorrelationService
 from app.cross_domain.models import CrossDomainDiscoveryResult
 from app.cross_domain.orchestrator import CrossDomainOrchestrator
+from app.cross_domain.radar import InterdisciplinaryRadar, TopicRadarResult
 from app.services.research import ResearchService
 
 router = APIRouter()
+
+
+class ExploreTopicRequest(BaseModel):
+    topic: str = Field(..., min_length=2, description="A single research topic, e.g. 'vector embeddings'")
+    max_results: int = Field(5, ge=3, le=7, description="Number of diverse distant possibilities to discover")
+    max_year: Optional[int] = Field(None, ge=1950, le=2030, description="Optional Time-Travel cutoff year")
+    llm_provider: Optional[str] = Field(None, description="Optional: 'gemini' or 'openai'")
+    llm_api_key: Optional[str] = Field(None, description="Optional user-supplied LLM API key")
+
+
+@router.post("/explore", response_model=TopicRadarResult)
+async def explore_topic(request: ExploreTopicRequest) -> TopicRadarResult:
+    """
+    Single-topic Interdisciplinary Discovery Radar:
+    Enter ONE topic (e.g., 'vector embeddings') and automatically discover
+    multiple diverse distant fields it correlates with, how each bridge works,
+    what NEW interdisciplinary topic it could lead to, and an honest Skeptic verdict.
+    """
+    try:
+        radar = InterdisciplinaryRadar()
+        return await radar.explore(
+            topic=request.topic,
+            max_results=request.max_results,
+            max_year=request.max_year,
+            llm_provider=request.llm_provider,
+            llm_api_key=request.llm_api_key,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 class CrossDomainRequest(BaseModel):

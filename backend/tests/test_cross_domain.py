@@ -182,6 +182,33 @@ def test_pure_python_tfidf_rosetta_and_skeptic():
     assert 0.0 <= verdict.rigor_score <= 1.0
 
 
+def test_single_topic_radar_diversity_excludes_own_group():
+    from app.cross_domain.mechanisms import infer_domain_group
+    from app.cross_domain.models import DomainSignature
+    from app.cross_domain.radar import _select_diverse_targets
+
+    assert infer_domain_group("vector embeddings") == "computer_science"
+    assert infer_domain_group("large language models") == "computer_science"
+    assert infer_domain_group("CRISPR gene editing") == "life_sciences"
+    assert infer_domain_group("solid-state batteries") == "energy"
+
+    sig = DomainSignature(
+        domain="vector embeddings",
+        paper_count=10,
+        mechanism_scores={
+            "sparse_representation": 0.9,
+            "memory_retrieval": 0.8,
+            "adaptive_plasticity": 0.6,
+        },
+    )
+    targets = _select_diverse_targets("vector embeddings", sig, [], max_results=5)
+    assert len(targets) == 5
+    groups = [t["group"] for t in targets]
+    # Strict diversity: max 1 target per discipline group, and NEVER same group as seed!
+    assert len(groups) == len(set(groups))
+    assert "computer_science" not in groups
+
+
 def test_bibtex_export_contains_real_entries():
     ws = WorkspaceSession(
         run_id="run-1",

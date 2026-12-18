@@ -3,13 +3,10 @@ import { create } from 'zustand'
 export interface SavedDiscoverySummary {
   id: string
   timestamp: string
-  query: string
-  domainA: string
-  domainB: string
+  topic: string
   maxYear: number | null
-  opportunityScore: number
-  maturityStage: string
-  verdict: string
+  possibilitiesCount: number
+  topEmergent: string
 }
 
 interface SettingsPersisted {
@@ -19,7 +16,7 @@ interface SettingsPersisted {
 }
 
 const SETTINGS_KEY = 'invenio_settings_v1'
-const HISTORY_KEY = 'invenio_saved_sessions_v1'
+const HISTORY_KEY = 'invenio_radar_history_v1'
 
 function loadSettings(): SettingsPersisted {
   try {
@@ -33,7 +30,7 @@ function loadSettings(): SettingsPersisted {
       }
     }
   } catch {
-    // ignore storage errors
+    // ignore
   }
   return { llmProvider: 'none', llmApiKey: '', defaultMaxYear: null }
 }
@@ -59,12 +56,14 @@ function saveHistory(items: SavedDiscoverySummary[]) {
 interface SessionState {
   activeSessionId: string | null
   query: string
-  domainB: string
-  autoDiscover: boolean
   maxYear: number | null
   llmProvider: 'none' | 'gemini' | 'openai'
   llmApiKey: string
+  loading: boolean
+  errorMessage: string | null
   savedSessions: SavedDiscoverySummary[]
+  radarResult: any | null
+  selectedPossibilityId: string | null
   packages: {
     researchPackage: any
     correlationPackage: any
@@ -75,26 +74,13 @@ interface SessionState {
   } | null
   activeInspectorNode: any | null
   plannerStatus: Record<string, string>
-  errorMessage: string | null
   setInspectorNode: (node: any) => void
-  setPlannerStatus: (status: Record<string, string>) => void
+  setSelectedPossibility: (id: string | null) => void
   syncRunNodes: (nodes?: Array<{ type: string; label: string; status: string }>) => void
   updateSettings: (next: Partial<SettingsPersisted>) => void
   clearHistory: () => void
   hydrateFromRun: (runId: string) => Promise<void>
-  loadSession: (
-    newQuery?: string,
-    options?: { domainB?: string; autoDiscover?: boolean; maxYear?: number | null }
-  ) => Promise<void>
-}
-
-const DEFAULT_PLANNER_STATUS: Record<string, string> = {
-  DomainScout: 'QUEUED',
-  Research: 'QUEUED',
-  AnalogyEngine: 'QUEUED',
-  Evidence: 'QUEUED',
-  Hypothesis: 'QUEUED',
-  SkepticCritic: 'QUEUED',
+  loadSession: (newTopic?: string, options?: { maxYear?: number | null }) => Promise<void>
 }
 
 const initialSettings = loadSettings()
@@ -102,20 +88,20 @@ const initialSettings = loadSettings()
 export const useSessionStore = create<SessionState>((set, get) => ({
   activeSessionId: null,
   query: '',
-  domainB: '',
-  autoDiscover: true,
   maxYear: initialSettings.defaultMaxYear,
   llmProvider: initialSettings.llmProvider,
   llmApiKey: initialSettings.llmApiKey,
+  loading: false,
+  errorMessage: null,
   savedSessions: loadHistory(),
+  radarResult: null,
+  selectedPossibilityId: null,
   packages: null,
   activeInspectorNode: null,
-  plannerStatus: { ...DEFAULT_PLANNER_STATUS },
-  errorMessage: null,
+  plannerStatus: {},
 
   setInspectorNode: (node) => set({ activeInspectorNode: node }),
-
-  setPlannerStatus: (status) => set({ plannerStatus: status }),
+  setSelectedPossibility: (id) => set({ selectedPossibilityId: id }),
 
   updateSettings: (next) => {
     const merged: SettingsPersisted = {
@@ -148,8 +134,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     if (!nodes || !nodes.length) return
     const next: Record<string, string> = {}
     for (const n of nodes) {
-      const label = n.label.replace(' Agent', '').replace(' Server', '')
-      next[label] = n.status.toUpperCase()
+      next[n.label.replace(' Agent', '').replace(' Server', '')] = n.status.toUpperCase()
     }
     set({ plannerStatus: next })
   },
@@ -160,27 +145,12 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       const { workspace_id } = await generateWorkspace(runId)
       const data = await getWorkspace(workspace_id)
       const ws = data.workspace
-      const sections = ws.sections || []
-      const markdown = sections
-        .map((s: any) => {
-          const insightBlock = (s.insights || [])
-            .map(
-              (ins: any) =>
-                `### ${ins.title} (${Math.round((ins.confidence || 0) * 100)}%)\n\n${ins.description}\n\n> ${ins.reasoning}`
-            )
-            .join('\n\n')
-          return `## ${s.title}\n\n${s.content}${insightBlock ? `\n\n${insightBlock}` : ''}`
-        })
-        .join('\n\n')
-
       const cd = ws.cross_domain_data || {}
       set({
         activeSessionId: runId,
         query: ws.query,
         packages: {
-          reportPackage: {
-            markdown_content: `# ${cd.domain_a ? `${cd.domain_a} × ${cd.domain_b}` : ws.query}\n\n${markdown}`,
-          },
+          reportPackage: { markdown_content: (ws.sections || []).map((s: any) => `## ${s.title}\n\n${s.content}`).join('\n\n') },
           researchPackage: { papers: ws.raw_papers || [] },
           correlationPackage: { knowledge_graph: ws.graph_data || { nodes: [], edges: [] } },
           evidencePackage: ws.evidence_data || {},
@@ -193,131 +163,151 @@ export const useSessionStore = create<SessionState>((set, get) => ({
     }
   },
 
-  loadSession: async (newQuery, options) => {
-    const q = (newQuery ?? get().query).trim()
-    if (!q) return
+  loadSession: async (newTopic, options) => {
+    const topic = (newTopic ?? get().query).trim()
+    if (!topic) return
 
-    const domainB = options?.domainB !== undefined ? options.domainB : get().domainB
-    const autoDiscover = options?.autoDiscover !== undefined ? options.autoDiscover : get().autoDiscover
     const maxYear = options?.maxYear !== undefined ? options.maxYear : get().maxYear
     const { llmProvider, llmApiKey } = get()
 
     set({
-      query: q,
-      domainB,
-      autoDiscover,
+      query: topic,
       maxYear,
-      activeSessionId: null,
-      packages: null,
+      loading: true,
       errorMessage: null,
-      plannerStatus: {
-        DomainScout: 'RUNNING',
-        Research: 'RUNNING',
-        AnalogyEngine: 'QUEUED',
-        Evidence: 'QUEUED',
-        Hypothesis: 'QUEUED',
-        SkepticCritic: 'QUEUED',
-      },
+      activeSessionId: null,
+      radarResult: null,
+      selectedPossibilityId: null,
+      packages: null,
     })
 
     try {
-      const { discoverCrossDomain } = await import('../lib/api')
-      const cd = await discoverCrossDomain(q, domainB || undefined, autoDiscover, {
+      const { exploreTopic } = await import('../lib/api')
+      const radar = await exploreTopic(topic, {
+        maxResults: 5,
         maxYear,
         llmProvider: llmProvider !== 'none' ? llmProvider : undefined,
         llmApiKey: llmProvider !== 'none' && llmApiKey ? llmApiKey : undefined,
       })
 
-      const annotate = (items: any[] = [], side: string, label: string) =>
-        items.map((p) => ({ ...p, domain_side: side, domain_label: label }))
-      const allPapers = [
-        ...annotate(cd.papers_a, 'A', cd.domain_a),
-        ...annotate(cd.papers_b, 'B', cd.domain_b),
-        ...annotate(cd.intersection_papers, 'bridge', `${cd.domain_a} × ${cd.domain_b}`),
+      const possibilities: any[] = radar.possibilities || []
+      const firstId = possibilities[0]?.id || null
+
+      // Combine seed + possibility papers so PaperView, Authors, Evidence, Hypotheses all stay rich
+      const allPapers: any[] = [
+        ...(radar.seed_papers || []).map((p: any) => ({ ...p, domain_side: 'A', domain_label: radar.seed_topic })),
       ]
+      const seenIds = new Set(allPapers.map((p) => p.id))
+      for (const poss of possibilities) {
+        for (const p of poss.target_papers || []) {
+          if (!seenIds.has(p.id)) {
+            seenIds.add(p.id)
+            allPapers.push({ ...p, domain_side: 'B', domain_label: poss.target_domain })
+          }
+        }
+      }
 
-      const mechLines = (cd.mechanism_matches || [])
-        .slice(0, 5)
-        .map(
-          (m: any) =>
-            `- **${m.label}** (${Math.round(m.bridge_strength * 100)}%): ${cd.domain_a} [${(m.matched_terms_a || []).slice(0, 3).join(', ')}] ↔ ${cd.domain_b} [${(m.matched_terms_b || []).slice(0, 3).join(', ')}]`
-        )
-        .join('\n')
+      const mdSections = [
+        `# Interdisciplinary Radar: ${radar.seed_topic}${maxYear ? ` (≤ ${maxYear})` : ''}`,
+        `Discovered **${possibilities.length} diverse interdisciplinary possibilities** across **${radar.summary?.discipline_groups_covered || 0} distinct discipline groups**.`,
+        ...possibilities.map(
+          (p: any, i: number) =>
+            `## ${i + 1}. ${p.headline}\n\n- **Stage:** ${p.maturity_stage} (${(p.existing_intersection_count || 0).toLocaleString()} existing works)\n- **Skeptic Verdict:** ${p.skeptic_verdict?.verdict} (${Math.round((p.skeptic_verdict?.rigor_score || 0) * 100)}%)\n\n**Why it connects:** ${p.why_it_connects}\n\n**How it works:** ${p.how_it_works}\n\n**Research question:** ${p.research_question}`
+        ),
+      ].join('\n\n')
 
-      const oppLines = (cd.opportunities || [])
-        .map(
-          (o: any) =>
-            `### ${o.title} (${Math.round((o.opportunity_score || 0) * 100)}%)\n\n${o.hypothesis}\n\n> **Question:** ${o.research_question}`
-        )
-        .join('\n\n')
+      const hypotheses = possibilities.map((p: any) => ({
+        id: p.id,
+        title: p.headline,
+        domain_a: radar.seed_topic,
+        domain_b: p.target_domain,
+        maturity_stage: p.maturity_stage,
+        hypothesis: p.what_it_could_become,
+        research_question: p.research_question,
+        experimental_protocol: p.how_it_works,
+        opportunity_score: p.opportunity_score,
+        domain_distance: p.domain_distance,
+        analogy_score: p.analogy_score,
+        white_space_novelty: p.white_space_novelty,
+        existing_intersection_count: p.existing_intersection_count,
+        supporting_papers_a: p.seed_paper_title ? [p.seed_paper_title] : [],
+        supporting_papers_b: p.target_paper_title ? [p.target_paper_title] : [],
+      }))
 
-      const markdown = [
-        `# ${cd.domain_a} × ${cd.domain_b}${maxYear ? ` (≤ ${maxYear})` : ''}`,
-        `## Executive Summary\n\nAnalyzed **${allPapers.length} real papers** across **${cd.domain_a}** (${(cd.papers_a || []).length}) and **${cd.domain_b}** (${(cd.papers_b || []).length}) with **${(cd.intersection_count || 0).toLocaleString()}** existing joint works indexed in OpenAlex (**${cd.maturity_stage}**).`,
-        mechLines ? `## Shared Structural Mechanisms\n\n${mechLines}` : '',
-        oppLines ? `## Novel Research Opportunities & Hypotheses\n\n${oppLines}` : '',
-      ]
-        .filter(Boolean)
-        .join('\n\n')
+      // Build claims list for EvidenceView
+      const claims = possibilities.flatMap((p: any) => [
+        p.seed_excerpt
+          ? { id: `${p.id}_s`, type: 'contribution', text: p.seed_excerpt, domain: radar.seed_topic, source_title: p.seed_paper_title }
+          : null,
+        p.target_excerpt
+          ? { id: `${p.id}_t`, type: 'method', text: p.target_excerpt, domain: p.target_domain, source_title: p.target_paper_title }
+          : null,
+      ]).filter(Boolean)
 
-      const sessionId = `cd-${Date.now()}`
-      const summaryEntry: SavedDiscoverySummary = {
+      const sessionId = `radar-${Date.now()}`
+      const entry: SavedDiscoverySummary = {
         id: sessionId,
         timestamp: new Date().toISOString(),
-        query: q,
-        domainA: cd.domain_a,
-        domainB: cd.domain_b,
+        topic,
         maxYear: maxYear ?? null,
-        opportunityScore: cd.opportunity_score || 0,
-        maturityStage: cd.maturity_stage || 'emerging',
-        verdict: cd.skeptic_verdict?.verdict || 'Promising — Needs Test',
+        possibilitiesCount: possibilities.length,
+        topEmergent: possibilities[0]?.emergent_topic_name || '',
       }
       const nextHistory = [
-        summaryEntry,
-        ...get().savedSessions.filter(
-          (s) => !(s.domainA === summaryEntry.domainA && s.domainB === summaryEntry.domainB && s.maxYear === summaryEntry.maxYear)
-        ),
+        entry,
+        ...get().savedSessions.filter((s) => !(s.topic.toLowerCase() === topic.toLowerCase() && s.maxYear === entry.maxYear)),
       ].slice(0, 12)
       saveHistory(nextHistory)
 
       set({
         activeSessionId: sessionId,
+        radarResult: radar,
+        selectedPossibilityId: firstId,
         savedSessions: nextHistory,
+        loading: false,
         packages: {
-          reportPackage: { markdown_content: markdown },
+          reportPackage: { markdown_content: mdSections },
           researchPackage: { papers: allPapers },
           correlationPackage: {
             knowledge_graph: {
-              nodes: cd.graph_nodes || [],
-              edges: cd.graph_edges || [],
-              gaps: cd.gaps || [],
-              opportunities: cd.opportunities || [],
+              nodes: (radar.radar_nodes || []).map((n: any) => ({
+                id: n.id,
+                label: n.label,
+                group: n.role === 'seed' ? 'domain' : 'topic',
+                properties: {
+                  side: n.role === 'seed' ? 'A' : 'bridge',
+                  paper_count: n.role === 'seed' ? (radar.seed_papers || []).length : undefined,
+                  description: n.subtitle,
+                },
+              })),
+              edges: (radar.radar_edges || []).map((e: any) => ({
+                id: e.id,
+                source: e.source,
+                target: e.target,
+                relationship: 'related_to',
+                weight: e.weight,
+                evidence: [{ id: `ev_${e.id}`, description: e.label, confidence: e.weight, supporting_paper_ids: [] }],
+              })),
+              gaps: [],
+              opportunities: hypotheses,
             },
           },
-          evidencePackage: {
-            claims: cd.claims || [],
-            contradictions: cd.contradictions || [],
-            limitation_method_pairs: cd.limitation_method_pairs || [],
+          evidencePackage: { claims, contradictions: [], limitation_method_pairs: [] },
+          hypothesisPackage: { hypotheses },
+          crossDomainPackage: {
+            query: topic,
+            domain_a: radar.seed_topic,
+            domain_b: possibilities[0]?.target_domain || '',
+            opportunities: hypotheses,
+            radar,
           },
-          hypothesisPackage: { hypotheses: cd.opportunities || [] },
-          crossDomainPackage: cd,
-        },
-        plannerStatus: {
-          DomainScout: 'COMPLETED',
-          Research: 'COMPLETED',
-          AnalogyEngine: 'COMPLETED',
-          Evidence: 'COMPLETED',
-          Hypothesis: 'COMPLETED',
-          SkepticCritic: 'COMPLETED',
         },
       })
     } catch (error: any) {
-      console.error('Cross-domain discovery failed', error)
+      console.error('Topic exploration failed', error)
       set({
-        errorMessage: error?.message || 'Discovery failed. Check backend connectivity.',
-        plannerStatus: Object.fromEntries(
-          Object.keys(DEFAULT_PLANNER_STATUS).map((k) => [k, 'FAILED'])
-        ),
+        loading: false,
+        errorMessage: error?.message || 'Failed to explore topic. Check backend connectivity.',
       })
     }
   },

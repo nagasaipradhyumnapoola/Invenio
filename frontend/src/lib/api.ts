@@ -64,6 +64,29 @@ export async function startWorkflow(
   return response.json()
 }
 
+export async function exploreTopic(
+  topic: string,
+  extras?: { maxResults?: number; maxYear?: number | null; llmProvider?: string; llmApiKey?: string }
+): Promise<any> {
+  const url = `${API_BASE_URL}${API_PREFIX}/correlation/explore`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      topic,
+      max_results: extras?.maxResults ?? 5,
+      max_year: extras?.maxYear || null,
+      llm_provider: extras?.llmProvider || null,
+      llm_api_key: extras?.llmApiKey || null,
+    }),
+  })
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null)
+    throw new Error(errorData?.detail || `API error: ${response.status}`)
+  }
+  return response.json()
+}
+
 export async function discoverCrossDomain(
   query: string,
   domainB?: string,

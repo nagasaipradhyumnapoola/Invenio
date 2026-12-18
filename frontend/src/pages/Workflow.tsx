@@ -85,16 +85,9 @@ export function Workflow() {
     <div className="flex w-full h-full relative overflow-hidden">
       
       {/* Central Canvas */}
-      <div className="flex-1 flex flex-col h-full relative">
-        {/* Header bar overlaid */}
-        <header
-          className="absolute top-0 left-0 right-0 z-20 px-8 py-5 flex items-center justify-between pointer-events-auto"
-          style={{
-            background: 'linear-gradient(to bottom, rgba(8,12,20,0.95) 0%, rgba(8,12,20,0.6) 60%, transparent 100%)',
-            paddingTop: '20px',
-            paddingBottom: '40px',
-          }}
-        >
+      <div className="flex-1 flex flex-col h-full relative min-w-0">
+        {/* Stacked non-overlapping header */}
+        <header className="shrink-0 z-20 px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 bg-background/95">
           <div className="flex items-center gap-4">
             <div
               className="w-10 h-10 rounded-xl flex items-center justify-center relative"

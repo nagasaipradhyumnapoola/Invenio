@@ -124,19 +124,18 @@ export function Settings() {
                 key={s.id}
                 type="button"
                 onClick={() => {
-                  loadSession(s.domainA, { domainB: s.domainB, autoDiscover: false, maxYear: s.maxYear })
+                  loadSession(s.topic, { maxYear: s.maxYear })
                   navigate('/dashboard')
                 }}
                 className="p-4 rounded-lg border bg-background/60 hover:border-primary/50 text-left transition-colors space-y-1"
               >
                 <div className="font-semibold text-sm text-foreground">
-                  {s.domainA} ↔ {s.domainB}
+                  {s.topic}
                   {s.maxYear ? <span className="ml-2 text-[11px] text-amber-400">(≤ {s.maxYear})</span> : null}
                 </div>
                 <div className="text-xs text-muted-foreground flex items-center gap-3 flex-wrap">
-                  <span>Opp: {Math.round(s.opportunityScore * 100)}%</span>
-                  <span className="capitalize">{s.maturityStage}</span>
-                  <span>{s.verdict}</span>
+                  <span>{s.possibilitiesCount} possibilities</span>
+                  {s.topEmergent && <span className="truncate">{s.topEmergent}</span>}
                 </div>
               </button>
             ))}
