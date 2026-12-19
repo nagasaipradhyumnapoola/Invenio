@@ -193,6 +193,9 @@ async def _try_llm_enhance(
     Supports Gemini (GEMINI_API_KEY) and OpenAI (OPENAI_API_KEY) with zero
     hard dependency on vendor SDKs (pure httpx).
     """
+    if llm_provider and llm_provider.strip().lower() == "none":
+        return None
+
     gemini_key = (llm_api_key if llm_provider == "gemini" else None) or os.getenv("GEMINI_API_KEY")
     openai_key = (llm_api_key if llm_provider == "openai" else None) or os.getenv("OPENAI_API_KEY")
 

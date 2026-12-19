@@ -10,13 +10,13 @@ Streams real step-by-step execution events (AGY-style chain) showing:
 """
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
 import os
 import re
 import time
-import uuid
 from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Set
 
 import httpx
@@ -304,6 +304,9 @@ async def _optional_llm_polish_cards(
     llm_provider: Optional[str],
     llm_api_key: Optional[str],
 ) -> bool:
+    if llm_provider and llm_provider.strip().lower() == "none":
+        return False
+
     gemini_key = (llm_api_key if llm_provider == "gemini" else None) or os.getenv("GEMINI_API_KEY")
     openai_key = (llm_api_key if llm_provider == "openai" else None) or os.getenv("OPENAI_API_KEY")
 
@@ -724,7 +727,7 @@ class InterdisciplinaryRadar:
             lens_id = tgt.get("lens", "mechanism")
             candidate_cards.append(
                 PossibilityCard(
-                    id=f"poss_{uuid.uuid4().hex[:8]}",
+                    id=f"poss_{hashlib.sha1(f'{seed.lower()}:{td.lower()}'.encode('utf-8')).hexdigest()[:8]}",
                     target_domain=td,
                     discipline_group=tgt["group"],
                     lens=lens_id,

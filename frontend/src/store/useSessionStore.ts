@@ -191,7 +191,7 @@ export const useSessionStore = create<SessionState>((set, get) => ({
         {
           maxResults: 0, // 0 = unlimited — return ALL strong verified possibilities!
           maxYear,
-          llmProvider: llmProvider !== 'none' ? llmProvider : undefined,
+          llmProvider: llmProvider,
           llmApiKey: llmProvider !== 'none' && llmApiKey ? llmApiKey : undefined,
         },
         (step) => {

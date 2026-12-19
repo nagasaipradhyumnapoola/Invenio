@@ -22,6 +22,11 @@ export async function searchPapers(filters: ISearchFilters): Promise<ISearchResp
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => null)
+    if (response.status === 405 && !errorData) {
+      throw new Error(
+        'API error: 405 — Backend route not reached. On Vercel, leave Root Directory blank so root vercel.json deploys the FastAPI backend (do not set it to frontend/), or set VITE_API_BASE_URL to your backend URL.'
+      )
+    }
     throw new Error(errorData?.detail || `API error: ${response.status}`)
   }
 
@@ -38,6 +43,11 @@ export async function fetchCorrelationGraph(query: string): Promise<any> {
 
   if (!response.ok) {
     const errorData = await response.json().catch(() => null)
+    if (response.status === 405 && !errorData) {
+      throw new Error(
+        'API error: 405 — Backend route not reached. On Vercel, leave Root Directory blank so root vercel.json deploys the FastAPI backend (do not set it to frontend/), or set VITE_API_BASE_URL to your backend URL.'
+      )
+    }
     throw new Error(errorData?.detail || `API error: ${response.status}`)
   }
   return response.json()
@@ -141,6 +151,11 @@ export async function exploreTopic(
   })
   if (!response.ok) {
     const errorData = await response.json().catch(() => null)
+    if (response.status === 405 && !errorData) {
+      throw new Error(
+        'API error: 405 — Backend route not reached. On Vercel, leave Root Directory blank so root vercel.json deploys the FastAPI backend (do not set it to frontend/), or set VITE_API_BASE_URL to your backend URL.'
+      )
+    }
     throw new Error(errorData?.detail || `API error: ${response.status}`)
   }
   return response.json()
@@ -167,6 +182,11 @@ export async function discoverCrossDomain(
   })
   if (!response.ok) {
     const errorData = await response.json().catch(() => null)
+    if (response.status === 405 && !errorData) {
+      throw new Error(
+        'API error: 405 — Backend route not reached. On Vercel, leave Root Directory blank so root vercel.json deploys the FastAPI backend (do not set it to frontend/), or set VITE_API_BASE_URL to your backend URL.'
+      )
+    }
     throw new Error(errorData?.detail || `API error: ${response.status}`)
   }
   return response.json()

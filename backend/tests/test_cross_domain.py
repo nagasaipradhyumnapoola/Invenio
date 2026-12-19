@@ -296,3 +296,30 @@ def test_health_and_validation_endpoints():
             assert r_bad.status_code == 400
 
     asyncio.run(_run())
+
+
+def test_deterministic_mode_honors_none_provider(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+    import httpx
+    from app.cross_domain.critic import _try_llm_enhance
+    from app.cross_domain.radar import _optional_llm_polish_cards
+
+    monkeypatch.setenv("GEMINI_API_KEY", "should-not-be-used")
+    monkeypatch.setenv("OPENAI_API_KEY", "should-not-be-used")
+
+    def _boom(*args, **kwargs):
+        raise AssertionError("LLM HTTP client must not be constructed when llm_provider='none'")
+
+    monkeypatch.setattr(httpx, "AsyncClient", _boom)
+
+    dummy_card = SimpleNamespace(
+        id="poss_test",
+        target_domain="ecology",
+        shared_mechanisms=[],
+        seed_paper_title="A",
+        target_paper_title="B",
+        opportunity_score=0.7,
+    )
+    assert asyncio.run(_try_llm_enhance("a", "b", [], [], [], 0, llm_provider="none")) is None
+    assert asyncio.run(_optional_llm_polish_cards("a", [dummy_card], llm_provider="none", llm_api_key=None)) is False
