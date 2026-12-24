@@ -1,6 +1,8 @@
 # Invenio — AI Research Operating System
 
-> Connect scientific papers, datasets, repositories, patents, and natural phenomena to uncover research opportunities that traditional search cannot.
+Invenio is a proposed AI research workspace that aims to help researchers find connections across papers, datasets, code repositories and patents, and identify possible research directions.
+
+**Current state:** this repository contains the initial development foundation, not a working AI research product.
 
 ## Phase 1 — Architecture Foundation
 
