@@ -63,7 +63,7 @@ export function Eclipse({ topic, field, result, topicNote, className }: EclipseP
           {topic}
           {topicNote && <span className="mt-[0.35em] block font-sans font-normal [font-size:max(12px,0.6em)]">{topicNote}</span>}
         </span>
-        <motion.span className="break-words px-[6%] text-white" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={REVEAL}>
+        <motion.span className={`break-words px-[7%] text-white ${result.length > 24 ? "[font-size:max(12px,0.8em)]" : ""}`} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={REVEAL}>
           {result}
         </motion.span>
         <span className="break-words pl-[6%] pr-[17%]">{field}</span>

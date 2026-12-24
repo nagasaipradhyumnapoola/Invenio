@@ -45,7 +45,7 @@ export function EvidenceView() {
             {claims.map((claim: any, i: number) => (
               <li key={claim.id || i} className="mb-8 break-inside-avoid border-t pt-5">
                 {claim.domain && <FieldTag side={claim.domain === topic ? 'topic' : 'other'}>{claim.domain}</FieldTag>}
-                <p className="mt-3 text-lg leading-relaxed"><mark className="box-decoration-clone px-0.5">{claim.text}</mark></p>
+                <p className="mt-3 text-lg leading-relaxed">{claim.text}</p>
                 {claim.source_title && claim.source_title !== claim.text && <p className="mt-2 text-[15px] text-muted-foreground">{claim.source_title}</p>}
               </li>
             ))}

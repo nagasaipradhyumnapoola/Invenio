@@ -1,19 +1,17 @@
 import { useState } from 'react'
-import { ArrowRight, Check, Loader2 } from 'lucide-react'
 import { motion } from 'motion/react'
 import { AnimatedShinyText } from '@/components/ui/animated-shiny-text'
-import { BorderBeam } from '@/components/ui/border-beam'
-import { EclipseMark, OutLink } from '@/components/ui/kit'
+import { OutLink } from '@/components/ui/kit'
 import { cn } from '@/lib/utils'
 import { AGENTS, type Agent, type ChainStep, type Thought } from './AgentStage'
 
 export type View = 'result' | (string & {})
 
-const KINDS: Record<Thought['kind'], { label: string; dot: string }> = {
-  looked: { label: 'Looked', dot: 'bg-muted-foreground/60' },
-  noticed: { label: 'Noticed', dot: 'bg-own' },
-  decided: { label: 'Decided', dot: 'bg-ember shadow-[0_0_12px_hsl(var(--ember)/0.8)]' },
-  ruled_out: { label: 'Ruled out', dot: 'border-2 border-ember-red bg-background' },
+const KINDS: Record<Thought['kind'], { label: string; tone: string }> = {
+  looked: { label: 'Looked', tone: 'text-muted-foreground' },
+  noticed: { label: 'Noticed', tone: 'text-muted-foreground' },
+  decided: { label: 'Decided', tone: 'text-ember' },
+  ruled_out: { label: 'Ruled out', tone: 'text-muted-foreground line-through decoration-ember-red' },
 }
 const FIRST_SHOWN = 6
 
@@ -53,51 +51,33 @@ function conclusion(agent: Agent, steps: ChainStep[]): string {
   return latest.summary || agent.job
 }
 
-/** The run itself is the menu: pick an agent to read its reasoning, or the eclipse for the result. */
+/** The run itself is the menu: pick an agent to read its reasoning, or the result. */
 export function AgentStrip({ steps, view, ready, onPick }: { steps: ChainStep[]; view: View; ready: boolean; onPick: (view: View) => void }) {
   const items = [
-    ...AGENTS.map((agent) => ({ id: agent.id, name: agent.name, line: conclusion(agent, steps), state: stateOf(agent, steps), icon: agent.icon })),
-    { id: 'result', name: 'Result', line: ready ? 'What could grow here' : 'Comes last', state: ready ? ('done' as const) : ('waiting' as const), icon: null },
+    ...AGENTS.map((agent) => ({ id: agent.id, name: agent.name, line: conclusion(agent, steps), state: stateOf(agent, steps) })),
+    { id: 'result', name: 'Result', line: ready ? 'What could grow here' : 'Comes last', state: ready ? ('done' as const) : ('waiting' as const) },
   ]
   return (
-    <nav aria-label="Agents in this run" className="isolate">
-      <ol className="-mx-3 grid grid-cols-6 sm:mx-0">
-        {items.map((item, i) => {
+    <nav aria-label="Agents in this run">
+      <ol className="grid grid-cols-3 gap-x-4 gap-y-3 md:grid-cols-6 md:gap-x-6">
+        {items.map((item) => {
           const on = view === item.id
-          const Icon = item.icon
           return (
-            <li key={item.id} className="min-w-0 [position:relative]">
-              {i > 0 && (
-                <span
-                  aria-hidden="true"
-                  className={cn('absolute right-1/2 top-[1.875rem] -z-10 h-px w-full transition-colors duration-700 sm:top-10', item.state === 'waiting' ? 'bg-border' : 'bg-gradient-to-r from-ember-red/60 to-ember/60')}
-                />
-              )}
+            <li key={item.id} className="min-w-0">
               <button
                 type="button"
                 disabled={item.state === 'waiting'}
                 aria-current={on ? 'step' : undefined}
                 onClick={() => onPick(item.id)}
-                className="group relative flex w-full flex-col items-center gap-2 rounded-2xl py-2 text-center sm:px-1 disabled:cursor-default"
+                className={cn(
+                  'group flex h-full min-h-14 w-full flex-col items-start border-t-2 pt-3 text-left transition-colors disabled:cursor-default',
+                  item.state === 'waiting' ? 'border-border text-muted-foreground' : on ? 'border-foreground' : 'border-input/60 hover:border-foreground',
+                  item.state === 'working' && 'border-ember'
+                )}
               >
-                <span
-                  className={cn(
-                    'relative grid size-11 place-items-center rounded-full border transition-all duration-500 sm:size-16',
-                    item.state === 'waiting' ? 'border-border bg-background text-muted-foreground' : 'border-transparent bg-other text-foreground group-hover:border-ember/50',
-                    on && '!border-ember/80 shadow-[0_0_34px_hsl(var(--ember-red)/0.45)]'
-                  )}
-                >
-                  {item.state === 'working' ? <Loader2 className="size-5 animate-spin sm:size-6" /> : Icon ? <Icon className="size-5 sm:size-6" strokeWidth={1.75} /> : <EclipseMark className={cn('h-5 sm:h-7', item.state === 'waiting' && 'opacity-40')} />}
-                  {item.state === 'done' && Icon && (
-                    <span className="absolute -right-1 -top-1 hidden size-5 place-items-center rounded-full border border-ember/60 bg-background text-ember sm:grid">
-                      <Check className="size-3" strokeWidth={3} aria-label="finished" />
-                    </span>
-                  )}
-                </span>
-                <span className="w-full">
-                  <span className={cn('block text-[13px] font-medium tracking-tight sm:font-display sm:text-lg', !on && 'text-muted-foreground group-hover:text-foreground')}>{item.name}</span>
-                  <span className="mx-auto hidden max-w-[13rem] text-sm leading-snug text-muted-foreground md:line-clamp-2">{item.line}</span>
-                </span>
+                <span className={cn('font-display text-lg font-medium md:text-xl', !on && 'text-muted-foreground group-hover:group-enabled:text-foreground')}>{item.name}</span>
+                <span className="mt-1 hidden text-[15px] leading-snug text-muted-foreground md:line-clamp-3">{item.line}</span>
+                {item.state === 'working' && <span className="sr-only">Working now</span>}
               </button>
             </li>
           )
@@ -107,24 +87,23 @@ export function AgentStrip({ steps, view, ready, onPick }: { steps: ChainStep[];
   )
 }
 
+/** One line of the ledger: what kind of thought, the thought and its reason, the papers. */
 function ThoughtRow({ thought, order }: { thought: Thought; order: number }) {
   const kind = KINDS[thought.kind]
   return (
     <motion.li
-      layout="position"
-      initial={{ opacity: 0, y: 10, filter: 'blur(4px)' }}
-      animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
-      transition={{ duration: 0.4, delay: Math.min(order, 8) * 0.05 }}
-      className="relative grid gap-x-8 gap-y-2 pb-7 pl-8 last:pb-0 lg:grid-cols-[minmax(0,1fr)_20rem]"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.3, delay: Math.min(order, 8) * 0.04 }}
+      className="grid gap-x-8 gap-y-1.5 border-t py-5 md:grid-cols-[7rem_minmax(0,1fr)] lg:grid-cols-[7rem_minmax(0,1fr)_22rem]"
     >
-      <span aria-hidden="true" className={cn('absolute left-[3px] top-[7px] size-3 rounded-full', kind.dot)} />
+      <p className={cn('text-[15px] leading-7', kind.tone)}>{kind.label}</p>
       <div className="min-w-0">
-        <p className="text-sm text-muted-foreground">{kind.label}</p>
-        <p className={cn('mt-0.5 text-lg leading-snug [overflow-wrap:anywhere]', thought.kind === 'ruled_out' && 'text-muted-foreground')}>{thought.text}</p>
-        {thought.because && <p className="mt-1.5 max-w-[70ch] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{thought.because}</p>}
+        <p className={cn('text-lg leading-7 [overflow-wrap:anywhere]', thought.kind === 'ruled_out' && 'text-muted-foreground')}>{thought.text}</p>
+        {thought.because && <p className="mt-1 max-w-[65ch] leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">{thought.because}</p>}
       </div>
       {!!thought.papers?.length && (
-        <ul className="min-w-0 space-y-2 text-[15px] leading-snug lg:pt-6">
+        <ul className="min-w-0 space-y-2 pt-1 text-[15px] leading-snug md:col-start-2 lg:col-start-3">
           {thought.papers.map((p, i) => (
             <li key={i}><OutLink href={p.url}>{p.title}</OutLink> <span className="text-muted-foreground">{p.year ?? 'year unknown'}</span></li>
           ))}
@@ -148,7 +127,7 @@ function StepReasoning({ step, heading }: { step: ChainStep; heading: string }) 
         {running && step.summary && <span className="block font-sans text-[15px] font-normal text-muted-foreground">{step.summary}</span>}
       </h3>
       {shown.length > 0 && (
-        <ol className="relative mt-5 before:absolute before:bottom-3 before:left-2 before:top-3 before:w-px before:bg-border">
+        <ol className="mt-4 border-b">
           {shown.map((t, i) => <ThoughtRow key={t.kind + t.text} thought={t} order={i} />)}
         </ol>
       )}
@@ -173,21 +152,20 @@ export function AgentReasoning({ agentId, steps, ready, onPick }: { agentId: str
   const next = AGENTS[index + 1]
   const canGoOn = next ? stepsOf(next, steps).length > 0 : ready
   return (
-    <section className="relative overflow-hidden rounded-3xl border bg-card p-5 sm:p-9" aria-busy={working}>
-      {working && <BorderBeam size={180} duration={7} borderWidth={1.5} colorFrom="#e0925c" colorTo="#b9483a" />}
+    <section aria-busy={working}>
       <header className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
         <h2 className="text-3xl">{agent.name === 'Scouts' ? 'How the scouts reasoned' : `How the ${agent.name.toLowerCase()} agent reasoned`}</h2>
         <p className="text-[15px] text-muted-foreground">
           {working ? 'Working now' : [basis && (basis === 'llm' ? 'Used AI' : 'Followed fixed rules, no AI'), seconds >= 1 && `took ${Math.round(seconds)} seconds`].filter(Boolean).join(', ')}
         </p>
       </header>
-      <div className="mt-8 space-y-10">
+      <div className="mt-8 space-y-12">
         {mine.map((s) => <StepReasoning key={s.step_id} step={s} heading={agent.steps[s.step_id]} />)}
         {!mine.length && <p className="text-muted-foreground">Starting</p>}
       </div>
       {canGoOn && !working && (
         <button type="button" className="btn btn-plain mt-9" onClick={() => onPick(next?.id ?? 'result')}>
-          {next ? `Next, the ${next.name.toLowerCase()}` : 'See the result'} <ArrowRight className="size-4" />
+          {next ? `Next, the ${next.name.toLowerCase()}` : 'See the result'}
         </button>
       )}
     </section>

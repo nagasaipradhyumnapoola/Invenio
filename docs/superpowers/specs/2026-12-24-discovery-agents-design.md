@@ -53,8 +53,10 @@ shown as unknown, and the result carries a warning. `OPENALEX_API_KEY` is option
   and ruled out, with the reason and the papers. The server sends these as `thoughts` on every step event,
   built in `backend/app/cross_domain/reasoning.py` only from what the agent used. Each step also says whether
   it followed rules or used an LLM. Field searches report one by one as they finish.
-- **Navigation:** no sidebar. A top bar shows the current topic, a floating dock holds the main pages, and
-  "More" opens the rest.
-- **Motion:** Magic UI components in `frontend/src/components/ui`, converted to Tailwind v3. Decorative
-  canvases are hidden when the visitor prefers reduced motion.
+- **Navigation:** no sidebar and no floating bar. Main pages are plain words in a top bar, with the rest under
+  "More" (one "Menu" on small screens).
+- **Look:** a research ledger. Type, hairlines and one small corner radius carry it; the eclipse is the only round,
+  glowing thing. No pills, card grids, icon discs or moving borders.
+- **Motion:** only where it says something: the eclipse closing, a step being worked on, and the fields orbiting a
+  topic on the landing page. Reduced motion is respected. The few animated parts come from Magic UI.
 - **Honesty:** rule-based output is called "a direction to try", never a prediction. Unknown counts say so.

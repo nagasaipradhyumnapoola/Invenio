@@ -6,11 +6,7 @@ import { IdeaMap } from '@/components/discovery/IdeaMap'
 import { AgentReasoning, AgentStrip, currentAgent, type View } from '@/components/discovery/Reasoning'
 import { TopicForm } from '@/components/discovery/TopicForm'
 import { capitalise, type Discovery } from '@/components/discovery/types'
-import { BlurFade } from '@/components/ui/blur-fade'
-import { Empty, EclipseMark, Notice } from '@/components/ui/kit'
-import { LightRays } from '@/components/ui/light-rays'
-import { MagicCard } from '@/components/ui/magic-card'
-import { NumberTicker } from '@/components/ui/number-ticker'
+import { Empty, Notice } from '@/components/ui/kit'
 import { buildBibtex, downloadText } from '@/lib/download'
 import { useSessionStore } from '@/store/useSessionStore'
 
@@ -39,56 +35,36 @@ function Results({ discovery }: { discovery: Discovery }) {
     <div className="space-y-10">
       {discovery.source_warnings.map((w) => <Notice key={w}>{w}</Notice>)}
 
-      <BlurFade>
-        <section className="grid gap-6 lg:grid-cols-[1.4fr_1fr] lg:items-end">
-          <div>
-            <h1 className="text-4xl sm:text-5xl">
-              {ideas.length
-                ? `${capitalise(ideas[0].target_domain)} may already know what ${topic} needs`
-                : `No field held up for ${topic}`}
-            </h1>
-            {discovery.problem_frame && (
-              <p className="mt-4 text-lg">
-                What {topic} is stuck on:{' '}
-                {discovery.problem_frame.needs.map((n, i) => (
-                  <span key={n.function}>{i > 0 && ' '}<mark className="box-decoration-clone px-1">{n.statement}</mark></span>
-                ))}
-              </p>
-            )}
+      <section className="max-w-4xl">
+        <h1 className="text-4xl sm:text-5xl">
+          {ideas.length
+            ? `${capitalise(ideas[0].target_domain)} may already know what ${topic} needs`
+            : `No field held up for ${topic}`}
+        </h1>
+        <p className="mt-4 text-lg text-muted-foreground">
+          {discovery.rejected_candidates.length + ideas.length} fields checked, {ideas.length} kept, {discovery.rejected_candidates.length} rejected.
+        </p>
+        {discovery.problem_frame && (
+          <div className="mt-6 text-lg">
+            <h2 className="font-sans text-base font-normal tracking-normal text-muted-foreground">What {topic} is stuck on</h2>
+            <ul className="mt-1 space-y-1">{discovery.problem_frame.needs.map((n) => <li key={n.function}>{n.statement}</li>)}</ul>
           </div>
-          <dl className="grid grid-cols-3 gap-4 lg:justify-self-end">
-            {[
-              [discovery.rejected_candidates.length + ideas.length, 'fields checked'],
-              [ideas.length, 'kept'],
-              [discovery.rejected_candidates.length, 'rejected'],
-            ].map(([value, name]) => (
-              <div key={name} className="flex flex-col-reverse">
-                <dt className="text-[15px] text-muted-foreground">{name}</dt>
-                <dd>
-                  <span className="sr-only">{value}</span>
-                  <span aria-hidden="true">
-                    {value ? <NumberTicker value={Number(value)} className="font-display text-5xl font-medium tracking-tight text-foreground" /> : <span className="font-display text-5xl font-medium">0</span>}
-                  </span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      </BlurFade>
+        )}
+      </section>
 
       {ideas.length === 0 ? (
         <Empty title="Nothing had enough evidence">
           Every field was rejected; the reasons are below. Try a broader topic{discovery.max_year ? ' or a later year' : ''}.
         </Empty>
       ) : (
-        <div className="grid items-start gap-10 lg:grid-cols-[19rem_minmax(0,1fr)] 2xl:grid-cols-[35rem_minmax(0,1fr)]">
-          <IdeaMap topic={topic} year={discovery.max_year} ideas={ideas} selectedId={selected?.id} onSelect={select} />
+        <div className="grid items-start gap-10 lg:grid-cols-[19rem_minmax(0,1fr)]">
+          <IdeaMap ideas={ideas} selectedId={selected?.id} onSelect={select} />
           <div ref={detail} className="min-w-0 scroll-mt-20">{selected && <IdeaDetail idea={selected} discovery={discovery} />}</div>
         </div>
       )}
 
       {discovery.rejected_candidates.length > 0 && (
-        <details className="rounded-2xl border px-5 py-3">
+        <details className="border-y py-4">
           <summary className="cursor-pointer font-semibold">
             {discovery.rejected_candidates.length} rejected {discovery.rejected_candidates.length === 1 ? 'field' : 'fields'}, and why
           </summary>
@@ -139,12 +115,10 @@ export function SessionDashboard() {
   const view = picked ?? (ready ? 'result' : currentAgent(steps))
 
   return (
-    <div className="mx-auto w-full max-w-[90rem] space-y-10 pb-24">
-      {blank && <LightRays className="!fixed" count={5} color="rgba(214, 120, 78, 0.13)" blur={48} speed={18} length="75vh" />}
+    <div className="mx-auto w-full max-w-[84rem] space-y-12 pb-24">
       {blank && (
-        <header className="relative pt-4 sm:pt-12">
-          <EclipseMark className="h-20 sm:h-28" />
-          <h1 className="mt-6 max-w-3xl text-4xl sm:text-6xl">What are you researching?</h1>
+        <header className="pt-4 sm:pt-10">
+          <h1 className="max-w-3xl text-4xl sm:text-6xl">What are you researching?</h1>
           <p className="mt-4 max-w-2xl text-lg text-muted-foreground">
             Five agents look for the same problem already solved in another field, then suggest what new field could grow from it.
           </p>
@@ -160,18 +134,17 @@ export function SessionDashboard() {
       {!blank && view !== 'result' && <AgentReasoning key={view} agentId={view} steps={steps} ready={ready} onPick={setPicked} />}
 
       {blank && (
-        <div className="relative grid max-w-4xl gap-5 sm:grid-cols-2">
+        <div className="grid max-w-4xl gap-x-12 gap-y-10 sm:grid-cols-2">
           {[
             { title: 'Try one of these', rows: EXAMPLES },
             { title: 'Your recent topics', rows: savedSessions.slice(0, 5).map((s) => ({ topic: s.topic, year: s.maxYear })) },
           ].filter((g) => g.rows.length).map((group) => (
-            <MagicCard key={group.title} className="rounded-3xl" gradientColor="#242424" gradientFrom="#e0925c" gradientTo="#b9483a">
-            <section className="p-6">
+            <section key={group.title}>
               <h2 className="mb-2 text-xl">{group.title}</h2>
               <ul>
                 {group.rows.map((row) => (
                   <li key={row.topic + row.year}>
-                    <button type="button" onClick={() => start(row.topic, row.year)} className="flex min-h-11 w-full items-center justify-between gap-4 border-t text-left hover:text-ember">
+                    <button type="button" onClick={() => start(row.topic, row.year)} className="flex min-h-11 w-full items-center justify-between gap-4 border-t text-left underline-offset-4 hover:underline">
                       <span className="font-medium">{capitalise(row.topic)}</span>
                       <span className="text-muted-foreground">{row.year ? `up to ${row.year}` : 'today'}</span>
                     </button>
@@ -179,7 +152,6 @@ export function SessionDashboard() {
                 ))}
               </ul>
             </section>
-            </MagicCard>
           ))}
         </div>
       )}

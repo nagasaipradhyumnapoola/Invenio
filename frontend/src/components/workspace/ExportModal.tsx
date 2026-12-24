@@ -36,10 +36,10 @@ export function ExportModal({ onExport, onClose }: ExportModalProps) {
     <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 ember-edge rounded-3xl bg-card p-6" aria-describedby={undefined}>
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 rounded-3xl bg-card p-6" aria-describedby={undefined}>
           <div className="flex items-center justify-between">
             <Dialog.Title className="text-2xl">Download the report</Dialog.Title>
-            <Dialog.Close className="grid size-11 place-items-center rounded-full hover:bg-muted" aria-label="Close"><X className="size-5" /></Dialog.Close>
+            <Dialog.Close className="grid size-11 place-items-center rounded hover:bg-muted" aria-label="Close"><X className="size-5" /></Dialog.Close>
           </div>
           <ul className="mt-4">
             {FORMATS.map((f) => (

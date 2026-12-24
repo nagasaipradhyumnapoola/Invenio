@@ -4,7 +4,7 @@ import { X } from 'lucide-react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { OutLink } from '@/components/ui/kit'
 import { useSessionStore } from '@/store/useSessionStore'
-import { BottomDock, TopBar } from './Navigation'
+import { TopBar } from './Navigation'
 
 const HIDDEN_KEYS = new Set(['id', 'type', 'title', 'label', 'url', 'pdf_url', 'provider_id', 'rank_score', 'domain_side'])
 
@@ -21,7 +21,7 @@ function Inspector() {
         <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[26rem] max-w-[92vw] flex-col gap-5 overflow-y-auto bg-background p-6" aria-describedby={undefined}>
           <div className="flex items-start justify-between gap-4">
             <Dialog.Title className="min-w-0 break-words text-2xl">{name}</Dialog.Title>
-            <Dialog.Close className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-muted" aria-label="Close"><X className="size-5" /></Dialog.Close>
+            <Dialog.Close className="grid size-11 shrink-0 place-items-center rounded hover:bg-muted" aria-label="Close"><X className="size-5" /></Dialog.Close>
           </div>
           {node?.url && <OutLink href={node.url}>Open the source</OutLink>}
           <dl className="space-y-4">
@@ -55,8 +55,7 @@ export function WorkspaceLayout() {
   return (
     <div className="min-h-screen">
       <TopBar />
-      <main id="main-content" className="min-w-0 overflow-x-clip px-5 pb-28 pt-4 sm:px-8"><Outlet /></main>
-      <BottomDock />
+      <main id="main-content" className="min-w-0 overflow-x-clip px-5 pb-16 pt-10 sm:px-8"><Outlet /></main>
       <Inspector />
     </div>
   )

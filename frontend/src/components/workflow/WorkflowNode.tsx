@@ -1,11 +1,10 @@
 import { Handle, Position } from '@xyflow/react'
 import { Check, Loader2, X } from 'lucide-react'
-import { BorderBeam } from '@/components/ui/border-beam'
 import { IWorkflowNodeState } from '@/types'
 
 const LOOK: Record<string, string> = {
   pending: 'bg-muted text-muted-foreground',
-  running: 'bg-other',
+  running: 'border border-ember bg-other',
   completed: 'bg-own text-own-foreground',
   failed: 'bg-destructive text-destructive-foreground',
 }
@@ -13,7 +12,6 @@ const LOOK: Record<string, string> = {
 export function WorkflowNode({ data }: { data: IWorkflowNodeState }) {
   return (
     <div className={`relative w-64 rounded-2xl px-5 py-4 ${LOOK[data.status] || LOOK.pending}`}>
-      {data.status === 'running' && <BorderBeam size={90} duration={4} borderWidth={3} colorFrom="#e0925c" colorTo="#b9483a" />}
       <Handle type="target" position={Position.Top} className="!opacity-0" />
       <div className="flex items-center justify-between gap-3">
         <h3 className="truncate text-lg">{data.label}</h3>

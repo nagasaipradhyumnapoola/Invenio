@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { OutLink } from '@/components/ui/kit'
-import { ShineBorder } from '@/components/ui/shine-border'
 import { Eclipse } from './Eclipse'
 import { TrendSparkline } from './TrendSparkline'
 import { capitalise, plainVerdict, type Discovery, type DiscoveryPaper, type Idea } from './types'
@@ -59,8 +58,7 @@ export function IdeaDetail({ idea, discovery }: { idea: Idea; discovery: Discove
       </div>
 
       {made && (
-        <section className="relative rounded-3xl bg-card p-6 sm:p-8">
-          <ShineBorder shineColor={['#b9483a', '#e0925c', '#8a8a8a']} duration={12} />
+        <section className="border-t pt-6">
           <h3 className="text-2xl">{guessed ? 'A direction to try' : 'What could grow here'}</h3>
           <p className="mt-2 text-lg leading-relaxed">
             {guessed
@@ -81,12 +79,12 @@ export function IdeaDetail({ idea, discovery }: { idea: Idea; discovery: Discove
       )}
 
       <Block title="The papers behind it">
-        <div className="grid gap-4 md:grid-cols-2">
-          <div className="rounded-2xl bg-own-soft p-5">
+        <div className="grid gap-8 md:grid-cols-2">
+          <div>
             <h4 className="mb-3 font-semibold">In {topic}</h4>
             {discovery.seed_papers.length ? <PaperList papers={discovery.seed_papers.slice(0, 4)} /> : <p>No papers found for your topic.</p>}
           </div>
-          <div className="rounded-2xl border bg-other-soft p-5">
+          <div>
             <h4 className="mb-3 font-semibold">In {idea.target_domain}</h4>
             <PaperList papers={idea.target_papers.slice(0, 5)} cited={made?.paper_ids} />
           </div>
@@ -132,8 +130,8 @@ export function IdeaDetail({ idea, discovery }: { idea: Idea; discovery: Discove
                       <dt>{name}</dt>
                       <dd className="font-semibold tabular-nums">{pct}</dd>
                     </div>
-                    <div className="mt-1 h-2 rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-gradient-to-r from-input to-own" style={{ width: `${pct}%` }} />
+                    <div className="mt-1 h-1 bg-muted">
+                      <div className="h-full bg-own" style={{ width: `${pct}%` }} />
                     </div>
                   </div>
                 )

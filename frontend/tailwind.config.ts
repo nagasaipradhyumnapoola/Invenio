@@ -29,9 +29,8 @@ export default {
       },
       minHeight: { 11: '2.75rem' },
       borderRadius: {
-        lg: 'var(--radius)',
-        md: 'calc(var(--radius) - 2px)',
-        sm: 'calc(var(--radius) - 4px)',
+        // One corner everywhere; only the discs of the eclipse are round
+        ...Object.fromEntries(['DEFAULT', 'sm', 'md', 'lg', 'xl', '2xl', '3xl'].map((size) => [size, 'var(--radius)'])),
       },
       fontFamily: {
         display: ['"Familjen Grotesk"', 'system-ui', 'sans-serif'],

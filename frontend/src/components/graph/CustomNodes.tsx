@@ -36,7 +36,7 @@ export function DomainNode({ data }: NodeProps) {
 
 export function TopicNode({ data }: NodeProps) {
   return (
-    <div className="max-w-56 rounded-full border border-ember/50 bg-other px-5 py-3 text-center text-other-foreground">
+    <div className="max-w-56 rounded border border-ember/50 bg-other px-5 py-3 text-center text-other-foreground">
       <Handles />
       <div className="font-display text-lg font-medium leading-tight">{data.label}</div>
     </div>

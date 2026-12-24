@@ -18,7 +18,7 @@ export function sideOf(domainSide?: string): Side {
 
 export function FieldTag({ side, children }: { side: Side; children: ReactNode }) {
   return (
-    <span className={cn('inline-block max-w-full truncate rounded-full px-3 py-0.5 text-sm font-medium', SIDE_CLASS[side])}>
+    <span className={cn('inline-block max-w-full truncate rounded px-2 py-0.5 text-sm font-medium', SIDE_CLASS[side])}>
       {children}
     </span>
   )
@@ -26,7 +26,7 @@ export function FieldTag({ side, children }: { side: Side; children: ReactNode }
 
 export function Page({ title, intro, actions, children }: { title: string; intro?: ReactNode; actions?: ReactNode; children: ReactNode }) {
   return (
-    <div className="mx-auto w-full max-w-6xl pb-24">
+    <div className="mx-auto w-full max-w-[84rem] pb-24">
       <header className="mb-8 flex flex-wrap items-end justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-3xl sm:text-4xl">{title}</h1>
@@ -52,10 +52,9 @@ export function EclipseMark({ className }: { className?: string }) {
 
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="ember-edge rounded-3xl bg-card px-6 py-14 text-center">
-      <EclipseMark className="mx-auto h-14" />
-      <h2 className="mt-5 text-2xl">{title}</h2>
-      {children && <p className="mx-auto mt-2 max-w-md text-muted-foreground">{children}</p>}
+    <div className="border-t py-8">
+      <h2 className="text-2xl">{title}</h2>
+      {children && <p className="mt-2 max-w-xl text-lg text-muted-foreground">{children}</p>}
       {action && <div className="mt-6">{action}</div>}
     </div>
   )

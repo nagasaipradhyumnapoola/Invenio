@@ -1,102 +1,74 @@
 import { useState } from 'react'
 import * as Dialog from '@radix-ui/react-dialog'
-import {
-  BookOpen, Database, FileText, GitBranch, History, LayoutGrid, Lightbulb, Map, Quote, Scale, Settings, Sparkles, Users, Workflow, X, type LucideIcon,
-} from 'lucide-react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
-import { Dock, DockIcon } from '@/components/ui/dock'
 import { EclipseMark } from '@/components/ui/kit'
-import { DOCK_PATHS, NAV_GROUPS } from '@/constants'
+import { MAIN_PATHS, NAV_GROUPS } from '@/constants'
 import { cn } from '@/lib/utils'
 import { useSessionStore } from '@/store/useSessionStore'
 
-const ICONS: Record<string, LucideIcon> = {
-  Sparkles, History, Lightbulb, BookOpen, Map, Quote, Scale, Users, Database, GitBranch, Workflow, FileText, Settings,
-}
-const PAGES = NAV_GROUPS.flatMap((g) => [...g.items] as Array<{ label: string; path: string; icon: string }>)
-const DOCKED = DOCK_PATHS.map((path) => PAGES.find((p) => p.path === path)!)
+const PAGES = NAV_GROUPS.flatMap((g) => [...g.items] as Array<{ label: string; path: string }>)
+const MAIN = MAIN_PATHS.map((path) => PAGES.find((p) => p.path === path)!)
 
-const itemClass = (active: boolean) =>
+const tab = (active: boolean) =>
   cn(
-    'relative flex h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[13px] font-medium transition-colors sm:w-[5.5rem] sm:flex-none',
-    active ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'
+    'inline-flex h-full items-center border-b-2 text-base transition-colors',
+    active ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
   )
 
-const Glow = () => <span className="absolute inset-x-5 bottom-0 h-px bg-gradient-to-r from-transparent via-ember to-transparent" />
-
-/** Logo, the topic being explored, and nothing else. */
+/** The whole navigation: pages as plain words, the rest under More, and the topic they describe. */
 export function TopBar() {
-  const { query, maxYear, radarResult, loading } = useSessionStore()
-  return (
-    <header className="flex items-center justify-between gap-4 px-5 py-4 sm:px-8">
-      <Link to="/" className="flex min-h-11 items-center gap-2.5 font-display text-2xl font-medium"><EclipseMark className="h-7" /> Invenio</Link>
-      {(radarResult || loading) && query && (
-        <Link to="/dashboard" className="min-w-0 truncate rounded-full border px-4 py-2 text-[15px] text-muted-foreground hover:border-ember/60 hover:text-foreground">
-          <span className="font-medium text-foreground">{query}</span>{maxYear ? `, up to ${maxYear}` : ''}
-        </Link>
-      )}
-    </header>
-  )
-}
-
-export function BottomDock() {
   const [open, setOpen] = useState(false)
   const { pathname } = useLocation()
-  const elsewhere = !DOCK_PATHS.includes(pathname)
+  const { query, maxYear, radarResult, loading } = useSessionStore()
+  const hasTopic = Boolean((radarResult || loading) && query)
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
-      <nav aria-label="Main" className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-30 mx-auto sm:inset-x-0 sm:w-max">
-        <Dock>
-          {DOCKED.map((page) => {
-            const Icon = ICONS[page.icon]
-            return (
-              <NavLink
-                key={page.path}
-                to={page.path}
-                className={({ isActive }) => cn(itemClass(isActive), page.path === '/evidence' && 'max-sm:hidden', page.path === '/knowledge-graph' && 'max-sm:hidden')}
-              >
-                {({ isActive }) => (<><DockIcon><Icon className="size-5" /></DockIcon>{page.label}{isActive && <Glow />}</>)}
-              </NavLink>
-            )
-          })}
-          <Dialog.Trigger className={itemClass(elsewhere)}>
-            <DockIcon><LayoutGrid className="size-5" /></DockIcon>More{elsewhere && <Glow />}
-          </Dialog.Trigger>
-        </Dock>
-      </nav>
+      <header className="sticky top-0 z-30 border-b bg-background px-5 sm:px-8">
+        <div className="mx-auto flex h-16 max-w-[84rem] items-center gap-8">
+          <Link to="/" className="flex min-h-11 shrink-0 items-center gap-2.5 font-display text-xl font-medium"><EclipseMark className="h-6" /> Invenio</Link>
+          <nav aria-label="Main" className="hidden h-full gap-6 lg:flex">
+            {MAIN.map((page) => (
+              <NavLink key={page.path} to={page.path} className={({ isActive }) => tab(isActive)}>{page.label}</NavLink>
+            ))}
+            <Dialog.Trigger className={tab(!MAIN_PATHS.includes(pathname))}>More</Dialog.Trigger>
+          </nav>
+          {hasTopic && (
+            <p className="ml-auto min-w-0 truncate text-[15px] text-muted-foreground">
+              <span className="text-foreground">{query}</span>{maxYear ? `, up to ${maxYear}` : ''}
+            </p>
+          )}
+          <Dialog.Trigger className={cn('min-h-11 shrink-0 font-medium lg:hidden', !hasTopic && 'ml-auto')}>Menu</Dialog.Trigger>
+        </div>
+      </header>
 
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm" />
-        <Dialog.Content
-          aria-describedby={undefined}
-          className="ember-edge fixed inset-x-3 bottom-3 z-50 mx-auto max-h-[85vh] max-w-4xl overflow-y-auto rounded-3xl border bg-card p-6 sm:bottom-6 sm:p-8"
-        >
-          <div className="mb-5 flex items-center justify-between">
-            <Dialog.Title className="text-2xl">All pages</Dialog.Title>
-            <Dialog.Close className="grid size-11 place-items-center rounded-full hover:bg-muted" aria-label="Close"><X className="size-5" /></Dialog.Close>
-          </div>
-          <div className="columns-1 gap-8 sm:columns-3">
-            {NAV_GROUPS.map((group) => (
-              <section key={group.title} className="mb-5 break-inside-avoid">
-                <h3 className="mb-1 px-3 font-sans text-sm font-medium tracking-normal text-muted-foreground">{group.title}</h3>
-                <ul>
-                  {group.items.map((item) => {
-                    const Icon = ICONS[item.icon]
-                    return (
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/60" />
+        <Dialog.Content aria-describedby={undefined} className="fixed inset-x-0 top-0 z-50 max-h-dvh overflow-y-auto border-b bg-background px-5 pb-8 sm:px-8">
+          <div className="mx-auto max-w-[84rem]">
+            <div className="flex h-16 items-center justify-between">
+              <Dialog.Title className="text-xl">All pages</Dialog.Title>
+              <Dialog.Close className="min-h-11 font-medium">Close</Dialog.Close>
+            </div>
+            <div className="grid grid-cols-2 gap-x-8 gap-y-7 pt-3 md:grid-cols-4">
+              {NAV_GROUPS.map((group) => (
+                <section key={group.title}>
+                  <h3 className="mb-1 font-sans text-sm font-normal tracking-normal text-muted-foreground">{group.title}</h3>
+                  <ul>
+                    {group.items.map((item) => (
                       <li key={item.path}>
                         <NavLink
                           to={item.path}
                           onClick={() => setOpen(false)}
-                          className={({ isActive }) => cn('flex min-h-11 items-center gap-3 rounded-xl px-3 font-medium hover:bg-accent', isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground')}
+                          className={({ isActive }) => cn('flex min-h-11 items-center text-lg underline-offset-4 hover:underline', isActive && 'underline')}
                         >
-                          <Icon className="size-[18px] shrink-0" /> {item.label}
+                          {item.label}
                         </NavLink>
                       </li>
-                    )
-                  })}
-                </ul>
-              </section>
-            ))}
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
           </div>
         </Dialog.Content>
       </Dialog.Portal>

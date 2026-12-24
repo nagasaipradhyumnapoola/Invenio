@@ -3,7 +3,8 @@
  *
  * Neutral greys carry everything. The researcher's own topic is the pale disc and the other
  * field is the dark one. Where they overlap a new field appears, lit only at its edge by ember,
- * a muted red running into orange. Ember is the one hue, for edges, glows and small marks.
+ * a muted red running into orange. Ember is the one hue, for that edge and small marks. Everything else is
+ * type, hairlines and one small corner radius: no glows, pills or moving borders.
  */
 @tailwind base;
 @tailwind components;
@@ -44,7 +45,7 @@
     --color-background: hsl(var(--card));
     --color-border: hsl(var(--border));
 
-    --radius: 0.9rem;
+    --radius: 3px;
   }
 
   * {
@@ -75,8 +76,7 @@
   }
 
   mark {
-    background: linear-gradient(90deg, hsl(var(--ember-red) / 0.2), hsl(var(--ember) / 0.1));
-    border-radius: 4px;
+    background: hsl(var(--accent));
     color: inherit;
   }
 
@@ -87,13 +87,13 @@
 
 @layer components {
   .btn {
-    @apply inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded-full px-5 text-[15px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex min-h-11 items-center justify-center gap-2 whitespace-nowrap rounded px-5 text-[15px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
     @apply bg-primary text-primary-foreground hover:bg-white;
   }
   .btn-plain {
-    @apply border border-input/60 bg-transparent text-foreground hover:border-ember/70 hover:bg-secondary;
+    @apply border border-input/60 bg-transparent text-foreground hover:border-foreground;
   }
   .field {
     @apply min-h-11 w-full rounded-lg border border-input/70 bg-card px-3.5 text-base text-foreground placeholder:text-muted-foreground;
@@ -106,24 +106,22 @@
     @apply h-11 w-full cursor-pointer appearance-none bg-transparent;
   }
   .year-slider::-webkit-slider-runnable-track {
-    height: 4px;
-    border-radius: 99px;
-    background: linear-gradient(90deg, hsl(0 0% 22%), hsl(var(--ember-red)) 70%, hsl(var(--ember)));
+    height: 2px;
+    background: hsl(var(--input));
   }
   .year-slider::-moz-range-track {
-    height: 4px;
-    border-radius: 99px;
-    background: linear-gradient(90deg, hsl(0 0% 22%), hsl(var(--ember-red)) 70%, hsl(var(--ember)));
+    height: 2px;
+    background: hsl(var(--input));
   }
   .year-slider::-webkit-slider-thumb {
     appearance: none;
     width: 24px;
     height: 24px;
-    margin-top: -10px;
+    margin-top: -11px;
     border-radius: 50%;
     border: 0;
     background: hsl(var(--primary));
-    box-shadow: 0 0 0 5px hsl(var(--background)), 0 0 16px 4px hsl(var(--ember) / 0.45);
+    box-shadow: 0 0 0 5px hsl(var(--background));
   }
   .year-slider::-moz-range-thumb {
     width: 20px;
@@ -131,21 +129,7 @@
     border-radius: 50%;
     border: 0;
     background: hsl(var(--primary));
-    box-shadow: 0 0 0 5px hsl(var(--background)), 0 0 16px 4px hsl(var(--ember) / 0.45);
-  }
-}
-
-@layer components {
-  /* A hairline of ember along the top of a panel, fading out at both ends */
-  .ember-edge {
-    @apply relative;
-  }
-  .ember-edge::before {
-    content: '';
-    position: absolute;
-    inset: -1px 8% auto;
-    height: 1px;
-    background: linear-gradient(90deg, transparent, hsl(var(--ember-red)), hsl(var(--ember)), transparent);
+    box-shadow: 0 0 0 5px hsl(var(--background));
   }
 }
 

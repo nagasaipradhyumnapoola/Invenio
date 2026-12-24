@@ -19,35 +19,35 @@ export const NAV_GROUPS = [
   {
     title: 'Start',
     items: [
-      { label: 'Discover', path: '/dashboard', icon: 'Sparkles' },
-      { label: 'The 1955 test', path: '/time-test', icon: 'History' },
+      { label: 'Discover', path: '/dashboard' },
+      { label: 'The 1955 test', path: '/time-test' },
     ],
   },
   {
     title: 'This topic',
     items: [
-      { label: 'Ideas', path: '/hypotheses', icon: 'Lightbulb' },
-      { label: 'Papers', path: '/research', icon: 'BookOpen' },
-      { label: 'Map', path: '/knowledge-graph', icon: 'Map' },
-      { label: 'Evidence', path: '/evidence', icon: 'Quote' },
-      { label: 'Disagreements', path: '/contradictions', icon: 'Scale' },
-      { label: 'People', path: '/authors', icon: 'Users' },
-      { label: 'Datasets', path: '/datasets', icon: 'Database' },
-      { label: 'Code', path: '/repositories', icon: 'GitBranch' },
+      { label: 'Ideas', path: '/hypotheses' },
+      { label: 'Papers', path: '/research' },
+      { label: 'Map', path: '/knowledge-graph' },
+      { label: 'Evidence', path: '/evidence' },
+      { label: 'Disagreements', path: '/contradictions' },
+      { label: 'People', path: '/authors' },
+      { label: 'Datasets', path: '/datasets' },
+      { label: 'Code', path: '/repositories' },
     ],
   },
   {
     title: 'Write',
     items: [
-      { label: 'Research copilot', path: '/workflow', icon: 'Workflow' },
-      { label: 'Report', path: '/workspace', icon: 'FileText' },
+      { label: 'Research copilot', path: '/workflow' },
+      { label: 'Report', path: '/workspace' },
     ],
   },
-  { title: 'You', items: [{ label: 'Settings', path: '/settings', icon: 'Settings' }] },
+  { title: 'You', items: [{ label: 'Settings', path: '/settings' }] },
 ] as const
 
-/** Pages with a place in the dock; the rest are under More. */
-export const DOCK_PATHS: readonly string[] = ['/dashboard', '/hypotheses', '/research', '/knowledge-graph', '/evidence', '/workspace']
+/** Pages named in the top bar; the rest are under More. */
+export const MAIN_PATHS: readonly string[] = ['/dashboard', '/hypotheses', '/research', '/knowledge-graph', '/evidence', '/workspace']
 
 /* ─── Pagination ───────────────────────────────── */
 export const DEFAULT_PAGE_SIZE = 20

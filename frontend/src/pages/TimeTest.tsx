@@ -29,7 +29,7 @@ function Case({ record }: { record: RediscoveryResult }) {
             <h2 className="text-2xl">{capitalise(c.topic)}</h2>
             <p className="mt-1 text-muted-foreground">Still to come: {c.breakthrough.charAt(0).toLowerCase() + c.breakthrough.slice(1)} ({c.breakthrough_year})</p>
           </div>
-          <span className={`inline-flex items-center gap-1.5 rounded-full px-4 py-1.5 font-semibold ${result.passed ? 'bg-own text-own-foreground' : 'border border-ember/60'}`}>
+          <span className={`inline-flex items-center gap-1.5 rounded px-4 py-1.5 font-semibold ${result.passed ? 'bg-own text-own-foreground' : 'border border-ember/60'}`}>
             {result.passed ? <Check className="size-4" strokeWidth={3} /> : <X className="size-4" strokeWidth={3} />}
             {result.passed ? 'Found it' : 'Missed'}
           </span>
@@ -41,7 +41,7 @@ function Case({ record }: { record: RediscoveryResult }) {
         </p>
         <ol className="mt-3 flex flex-wrap gap-2" aria-label="Top five fields">
           {result.top_fields.map((f, i) => (
-            <li key={f} className={`rounded-full px-3 py-1 text-[15px] font-medium ${f === result.matched_field ? 'bg-own text-own-foreground' : 'bg-muted'}`}>{i + 1}. {f}</li>
+            <li key={f} className={`rounded px-3 py-1 text-[15px] font-medium ${f === result.matched_field ? 'bg-own text-own-foreground' : 'bg-muted'}`}>{i + 1}. {f}</li>
           ))}
         </ol>
 
@@ -80,7 +80,7 @@ export function TimeTest() {
       title="Would it have seen it coming?"
       intro={`We hide every paper after a chosen year and ask the agents about a topic. They pass if the field behind the real breakthrough is in their top five. Recorded score: ${passed} of ${results.length}.`}
     >
-      <div className="mb-8 max-w-3xl ember-edge rounded-2xl bg-card p-6">
+      <div className="mb-10 max-w-3xl border-t pt-5">
         <h2 className="text-xl">Read the score with care</h2>
         <p className="mt-1">
           The list of fields and the rules that match topics to problems were written today, by people who know how these stories end,
