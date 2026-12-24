@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     # OpenAlex: polite pool requires an email for higher rate limits
     OPENALEX_EMAIL: str = "research@invenio.ai"
     OPENALEX_BASE_URL: str = "https://api.openalex.org"
+    # Optional free key: without one, OpenAlex gives each IP address a small daily budget
+    OPENALEX_API_KEY: str = ""
 
     # arXiv: no auth required; be polite with delays
     ARXIV_BASE_URL: str = "https://export.arxiv.org/api"
@@ -45,6 +47,20 @@ class Settings(BaseSettings):
     HTTP_TIMEOUT_SECONDS: float = 15.0
     # Max results per provider per query (Phase 2 limit)
     PROVIDER_MAX_RESULTS: int = 25
+
+    # ── Storage ───────────────────────────────────
+    # Folder for the SQLite file; empty = backend/.data
+    DATA_DIR: str = ""
+    # Shared Redis over REST (Upstash / Vercel KV); required on Vercel
+    KV_REST_API_URL: str = ""
+    KV_REST_API_TOKEN: str = ""
+
+    # ── Abuse protection ──────────────────────────
+    # The API has no login: when True, any visitor can spend the server's LLM keys
+    ALLOW_SERVER_LLM_KEYS: bool = False
+    # Requests per minute per visitor; 0 disables the limit
+    RATE_LIMIT_DISCOVERY_PER_MINUTE: int = 10
+    RATE_LIMIT_SEARCH_PER_MINUTE: int = 60
 
     # ── Future phases ─────────────────────────────
     # DATABASE_URL: str = ""

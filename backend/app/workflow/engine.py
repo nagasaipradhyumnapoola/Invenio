@@ -1,6 +1,6 @@
 import datetime
 import time
-from typing import Any, Dict, List
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from app.workflow.models import ExecutionLog, WorkflowNodeState, WorkflowRun
 from app.workflow.nodes import (
@@ -15,8 +15,9 @@ from app.workflow.nodes import (
 
 
 class WorkflowEngine:
-    def __init__(self, run: WorkflowRun):
+    def __init__(self, run: WorkflowRun, on_update: Optional[Callable[[], Awaitable[Any]]] = None):
         self.run = run
+        self.on_update = on_update
         self.state: Dict[str, Any] = {
             "query": run.query,
             "domain_b": run.domain_b,
@@ -55,6 +56,8 @@ class WorkflowEngine:
 
             start_ms = time.time()
             self._log("info", f"Starting {executor.label}...", executor.id)
+            if self.on_update:
+                await self.on_update()
 
             try:
                 outputs, confidence, message = await executor.execute(self.state)

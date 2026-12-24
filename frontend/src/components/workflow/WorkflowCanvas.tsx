@@ -30,7 +30,7 @@ export function WorkflowCanvas({ nodesState }: WorkflowCanvasProps) {
       flowNodes.push({
         id: state.id,
         type: 'workflowNode',
-        position: { x: 250, y: 100 + i * 150 },
+        position: { x: 250, y: 100 + i * 120 },
         data: state as unknown as Record<string, unknown>,
         draggable: false,
       })
@@ -43,10 +43,10 @@ export function WorkflowCanvas({ nodesState }: WorkflowCanvasProps) {
         let animated = false
         
         if (state.status === 'running') {
-          strokeColor = 'hsl(var(--primary))'
+          strokeColor = 'hsl(var(--ember))'
           animated = true
         } else if (state.status === 'completed') {
-          strokeColor = 'hsl(142 71% 45%)' // green
+          strokeColor = 'hsl(var(--own))'
         } else if (state.status === 'failed' || prev.status === 'failed') {
           strokeColor = 'hsl(var(--destructive))'
         }
@@ -56,7 +56,7 @@ export function WorkflowCanvas({ nodesState }: WorkflowCanvasProps) {
           source: prev.id,
           target: state.id,
           animated,
-          style: { stroke: strokeColor, strokeWidth: 2, transition: 'stroke 0.3s' },
+          style: { stroke: strokeColor, strokeWidth: 4, transition: 'stroke 0.3s' },
           markerEnd: {
             type: MarkerType.ArrowClosed,
             color: strokeColor,
@@ -74,6 +74,7 @@ export function WorkflowCanvas({ nodesState }: WorkflowCanvasProps) {
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
+        colorMode="dark"
         fitView
         fitViewOptions={{ padding: 0.5 }}
         minZoom={0.5}
@@ -81,8 +82,8 @@ export function WorkflowCanvas({ nodesState }: WorkflowCanvasProps) {
         className="bg-background"
         proOptions={{ hideAttribution: true }}
       >
-        <Background color="hsl(var(--muted-foreground))" gap={16} size={1} />
-        <Controls className="!bg-card !border-border !fill-foreground" />
+        <Background color="hsl(var(--border))" gap={22} size={2} />
+        <Controls showInteractive={false} />
       </ReactFlow>
     </div>
   )

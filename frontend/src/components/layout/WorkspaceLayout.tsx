@@ -1,132 +1,63 @@
-import { useState, useEffect } from 'react'
-import { Outlet, useNavigate } from 'react-router-dom'
-import { Sidebar } from './Sidebar'
-import { TopNav } from './TopNav'
-import { useSessionStore } from '../../store/useSessionStore'
-import { X, Lightbulb, Activity, Database } from 'lucide-react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useEffect } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { X } from 'lucide-react'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { OutLink } from '@/components/ui/kit'
+import { useSessionStore } from '@/store/useSessionStore'
+import { BottomDock, TopBar } from './Navigation'
+
+const HIDDEN_KEYS = new Set(['id', 'type', 'title', 'label', 'url', 'pdf_url', 'provider_id', 'rank_score', 'domain_side'])
+
+/** Details of whatever was last clicked on a papers, map or evidence page. */
+function Inspector() {
+  const { activeInspectorNode: node, setInspectorNode, loadSession } = useSessionStore()
+  const navigate = useNavigate()
+  const name = String(node?.title || node?.label || node?.description || node?.id || '')
+  const close = () => setInspectorNode(null)
+  return (
+    <Dialog.Root open={Boolean(node)} onOpenChange={(open) => !open && close()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
+        <Dialog.Content className="fixed inset-y-0 right-0 z-50 flex w-[26rem] max-w-[92vw] flex-col gap-5 overflow-y-auto bg-background p-6" aria-describedby={undefined}>
+          <div className="flex items-start justify-between gap-4">
+            <Dialog.Title className="min-w-0 break-words text-2xl">{name}</Dialog.Title>
+            <Dialog.Close className="grid size-11 shrink-0 place-items-center rounded-full hover:bg-muted" aria-label="Close"><X className="size-5" /></Dialog.Close>
+          </div>
+          {node?.url && <OutLink href={node.url}>Open the source</OutLink>}
+          <dl className="space-y-4">
+            {Object.entries(node || {}).map(([key, value]) =>
+              HIDDEN_KEYS.has(key) || value === null || value === '' || typeof value === 'object' ? null : (
+                <div key={key}>
+                  <dt className="text-sm text-muted-foreground">{(key.charAt(0).toUpperCase() + key.slice(1)).replace(/_/g, ' ')}</dt>
+                  <dd className="break-words">{String(value)}</dd>
+                </div>
+              )
+            )}
+          </dl>
+          {node?.type !== 'Paper' && node?.label && (
+            <button type="button" className="btn btn-primary" onClick={() => { close(); navigate('/dashboard'); loadSession(name) }}>
+              Explore this as a topic
+            </button>
+          )}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  )
+}
 
 export function WorkspaceLayout() {
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
-  const [inspectorOpen, setInspectorOpen] = useState(false)
-
-  const { activeInspectorNode, setInspectorNode, loadSession } = useSessionStore()
-  const navigate = useNavigate()
-
+  const { pathname } = useLocation()
   useEffect(() => {
-    if (activeInspectorNode) {
-      setInspectorOpen(true)
-    }
-  }, [activeInspectorNode])
-
-  const handleFindRelated = async () => {
-    const label = activeInspectorNode?.title || activeInspectorNode?.label || activeInspectorNode?.id
-    if (!label) return
-    setInspectorOpen(false)
-    setInspectorNode(null)
-    await loadSession(String(label))
-    navigate('/dashboard')
-  }
+    // Braces matter: scrollTo returns a promise in newer browsers, and React would call it as a clean-up
+    window.scrollTo(0, 0)
+  }, [pathname])
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-background relative">
-      {/* Subtle Ambient Background */}
-      <div className="absolute top-0 right-0 w-[700px] h-[700px] bg-gradient-ambient rounded-full blur-[130px] opacity-15 pointer-events-none" />
-      <div className="absolute bottom-[-20%] left-[-10%] w-[500px] h-[500px] bg-gradient-blue-violet rounded-full blur-[120px] opacity-10 pointer-events-none" />
-
-      {/* Left Sidebar (only permanent sidebar — clean spacious layout) */}
-      <Sidebar
-        collapsed={sidebarCollapsed}
-        onToggle={() => setSidebarCollapsed((prev) => !prev)}
-      />
-
-      {/* Main Content Area */}
-      <div className="flex flex-col flex-1 min-w-0 overflow-hidden relative z-10">
-        <TopNav />
-        <main className="flex-1 overflow-y-auto overflow-x-hidden px-6 py-6 lg:px-10 lg:py-8" id="main-content">
-          <Outlet />
-        </main>
-      </div>
-
-      {/* On-Demand Context Inspector Drawer (overlay — never squeezes page layout) */}
-      <AnimatePresence>
-        {inspectorOpen && activeInspectorNode && (
-          <>
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => {
-                setInspectorOpen(false)
-                setInspectorNode(null)
-              }}
-              className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-40"
-            />
-            <motion.aside
-              initial={{ opacity: 0, x: 40 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 40 }}
-              transition={{ duration: 0.22, ease: 'easeOut' }}
-              className="fixed inset-y-0 right-0 w-96 max-w-[92vw] flex flex-col z-50 border-l border-white/10 shadow-2xl"
-              style={{
-                background: 'rgba(8, 12, 20, 0.96)',
-                backdropFilter: 'blur(24px)',
-              }}
-            >
-              <div className="flex items-center justify-between px-5 py-4 border-b border-white/10">
-                <h3 className="font-semibold text-sm text-slate-200">Context Inspector</h3>
-                <button
-                  onClick={() => {
-                    setInspectorOpen(false)
-                    setInspectorNode(null)
-                  }}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-white bg-white/5"
-                  aria-label="Close inspector"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-5 space-y-5">
-                <div>
-                  <h4 className="text-base font-bold text-white leading-snug mb-2 break-words">
-                    {activeInspectorNode.title || activeInspectorNode.label || activeInspectorNode.id || 'Selected Entity'}
-                  </h4>
-                  <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-blue-500/15 border border-blue-500/30 text-blue-300">
-                    {activeInspectorNode.type || activeInspectorNode.group || 'Entity'}
-                  </span>
-                </div>
-
-                <div className="space-y-2">
-                  <h5 className="text-[11px] font-semibold flex items-center gap-1.5 text-slate-400 uppercase tracking-widest">
-                    <Database className="w-3.5 h-3.5" /> Details
-                  </h5>
-                  <div className="rounded-xl p-4 text-xs break-words space-y-3 bg-black/30 border border-white/5">
-                    {Object.entries(activeInspectorNode).map(([key, value]) => {
-                      if (['id', 'type', 'title', 'label'].includes(key) || typeof value === 'object' || value === null || value === '') {
-                        return null
-                      }
-                      return (
-                        <div key={key} className="flex flex-col">
-                          <span className="text-slate-500 text-[10px] uppercase tracking-wider mb-0.5">{key.replace(/_/g, ' ')}</span>
-                          <span className="text-slate-200 leading-relaxed">{String(value)}</span>
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                <button
-                  onClick={handleFindRelated}
-                  className="w-full btn-gradient inline-flex items-center justify-center rounded-xl text-sm font-semibold h-10 px-4 text-white"
-                >
-                  <Lightbulb className="w-4 h-4 mr-2" /> Explore Interdisciplinary Possibilities
-                </button>
-              </div>
-            </motion.aside>
-          </>
-        )}
-      </AnimatePresence>
+    <div className="min-h-screen">
+      <TopBar />
+      <main id="main-content" className="min-w-0 overflow-x-clip px-5 pb-28 pt-4 sm:px-8"><Outlet /></main>
+      <BottomDock />
+      <Inspector />
     </div>
   )
 }

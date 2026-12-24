@@ -15,99 +15,39 @@ export const APP_TAGLINE = 'AI Research Operating System' as const
 export const APP_VERSION = '0.1.0' as const
 
 /* ─── Navigation ───────────────────────────────── */
-export const NAV_ITEMS = [
+export const NAV_GROUPS = [
   {
-    id: 'dashboard',
-    label: 'Dashboard',
-    path: '/dashboard',
-    icon: 'LayoutDashboard',
-    description: 'Research overview and activity',
+    title: 'Start',
+    items: [
+      { label: 'Discover', path: '/dashboard', icon: 'Sparkles' },
+      { label: 'The 1955 test', path: '/time-test', icon: 'History' },
+    ],
   },
   {
-    id: 'workflow',
-    label: 'Copilot',
-    path: '/workflow',
-    icon: 'Sparkles',
-    description: 'Autonomous research workflow',
+    title: 'This topic',
+    items: [
+      { label: 'Ideas', path: '/hypotheses', icon: 'Lightbulb' },
+      { label: 'Papers', path: '/research', icon: 'BookOpen' },
+      { label: 'Map', path: '/knowledge-graph', icon: 'Map' },
+      { label: 'Evidence', path: '/evidence', icon: 'Quote' },
+      { label: 'Disagreements', path: '/contradictions', icon: 'Scale' },
+      { label: 'People', path: '/authors', icon: 'Users' },
+      { label: 'Datasets', path: '/datasets', icon: 'Database' },
+      { label: 'Code', path: '/repositories', icon: 'GitBranch' },
+    ],
   },
   {
-    id: 'research',
-    label: 'Research',
-    path: '/research',
-    icon: 'FlaskConical',
-    description: 'Explore scientific literature',
+    title: 'Write',
+    items: [
+      { label: 'Research copilot', path: '/workflow', icon: 'Workflow' },
+      { label: 'Report', path: '/workspace', icon: 'FileText' },
+    ],
   },
-  {
-    id: 'knowledge-graph',
-    label: 'Knowledge Graph',
-    path: '/knowledge-graph',
-    icon: 'Network',
-    description: 'Visual relationship explorer',
-  },
-  {
-    id: 'evidence',
-    label: 'Evidence',
-    path: '/evidence',
-    icon: 'BookOpenCheck',
-    description: 'Evidence chains and citations',
-  },
-  {
-    id: 'datasets',
-    label: 'Datasets',
-    path: '/datasets',
-    icon: 'Database',
-    description: 'Curated research datasets',
-  },
-  {
-    id: 'repositories',
-    label: 'Repositories',
-    path: '/repositories',
-    icon: 'GitBranch',
-    description: 'Code and implementation resources',
-  },
-  {
-    id: 'workspace',
-    label: 'Workspace',
-    path: '/workspace',
-    icon: 'FileText',
-    description: 'Generated research reports',
-  },
-  {
-    id: 'authors',
-    label: 'Authors',
-    path: '/authors',
-    icon: 'Users',
-    description: 'Explore research authors',
-  },
-  {
-    id: 'contradictions',
-    label: 'Contradictions',
-    path: '/contradictions',
-    icon: 'AlertTriangle',
-    description: 'Conflicting claims and gaps',
-  },
-  {
-    id: 'hypotheses',
-    label: 'Hypotheses',
-    path: '/hypotheses',
-    icon: 'Lightbulb',
-    description: 'Generated research hypotheses',
-  },
+  { title: 'You', items: [{ label: 'Settings', path: '/settings', icon: 'Settings' }] },
 ] as const
 
-export const NAV_BOTTOM_ITEMS = [
-  {
-    id: 'settings',
-    label: 'Settings',
-    path: '/settings',
-    icon: 'Settings',
-    description: 'Application preferences',
-  },
-] as const
-
-/* ─── Sidebar ──────────────────────────────────── */
-export const SIDEBAR_WIDTH = 240
-export const SIDEBAR_COLLAPSED_WIDTH = 60
+/** Pages with a place in the dock; the rest are under More. */
+export const DOCK_PATHS: readonly string[] = ['/dashboard', '/hypotheses', '/research', '/knowledge-graph', '/evidence', '/workspace']
 
 /* ─── Pagination ───────────────────────────────── */
 export const DEFAULT_PAGE_SIZE = 20

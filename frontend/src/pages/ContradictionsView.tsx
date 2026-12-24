@@ -1,69 +1,21 @@
-import React from 'react'
-import { useSessionStore } from '../store/useSessionStore'
-import { AlertTriangle, Scale } from 'lucide-react'
+import { Contradictions } from '@/components/evidence/Contradictions'
+import { Empty, NeedsTopic, Page } from '@/components/ui/kit'
+import { useSessionStore } from '@/store/useSessionStore'
 
 export function ContradictionsView() {
-  const { packages, setInspectorNode } = useSessionStore()
-  
-  if (!packages?.evidencePackage) {
-    return <div className="p-12 text-center text-muted-foreground">Waiting for Evidence Agent...</div>
-  }
-
-  const { contradictions = [] } = packages.evidencePackage
+  const { packages, radarResult } = useSessionStore()
+  if (!packages?.evidencePackage) return <NeedsTopic title="Disagreements" what="Papers that contradict each other are shown side by side here." />
+  const items: any[] = packages.evidencePackage.contradictions || []
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 pb-24">
-      <header>
-        <h1 className="text-3xl font-bold flex items-center gap-3 text-red-500">
-          <AlertTriangle className="w-8 h-8" />
-          Contradictions Detected
-        </h1>
-        <p className="text-muted-foreground mt-2">Found {contradictions.length} conflicting claims across the literature.</p>
-      </header>
-
-      {contradictions.length === 0 ? (
-        <div className="p-12 border rounded-lg bg-card text-center text-muted-foreground">
-          No contradictions detected in this dataset.
-        </div>
+    <Page title="Disagreements" intro="Papers that contradict each other are often where a new idea is needed.">
+      {items.length ? (
+        <Contradictions items={items} />
+      ) : radarResult ? (
+        <Empty title="Not checked for this topic">Only the research copilot compares claims for contradictions. Run your topic there to check.</Empty>
       ) : (
-        <div className="grid grid-cols-1 gap-6">
-          {contradictions.map((c: any, idx: number) => {
-            const hasPair = typeof c.evidence === 'object' && c.evidence?.claim_1 && c.evidence?.claim_2
-            return (
-              <div
-                key={c.id || idx}
-                className="p-6 rounded-lg border border-red-500/30 bg-red-500/5 cursor-pointer hover:bg-red-500/10 transition-colors"
-                onClick={() => setInspectorNode({ ...c, type: 'Contradiction' })}
-              >
-                <h4 className="font-semibold text-lg text-foreground mb-4">{c.description}</h4>
-                {hasPair ? (
-                  <div className="flex flex-col lg:flex-row gap-6">
-                    <div className="flex-1 p-4 bg-background rounded-md border shadow-sm">
-                      <span className="text-xs font-bold text-red-500 uppercase flex items-center gap-2 mb-2">Claim A</span>
-                      <p className="text-sm">{c.evidence.claim_1.text}</p>
-                      <p className="text-xs text-muted-foreground mt-4 truncate">
-                        Source: {c.evidence.claim_1.source_id || c.evidence.claim_1.source_paper_id}
-                      </p>
-                    </div>
-                    <div className="flex items-center justify-center">
-                      <Scale className="w-8 h-8 text-muted-foreground/50" />
-                    </div>
-                    <div className="flex-1 p-4 bg-background rounded-md border shadow-sm">
-                      <span className="text-xs font-bold text-red-500 uppercase flex items-center gap-2 mb-2">Claim B</span>
-                      <p className="text-sm">{c.evidence.claim_2.text}</p>
-                      <p className="text-xs text-muted-foreground mt-4 truncate">
-                        Source: {c.evidence.claim_2.source_id || c.evidence.claim_2.source_paper_id}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">{String(c.evidence || '')}</p>
-                )}
-              </div>
-            )
-          })}
-        </div>
+        <Empty title="No contradictions found">None of the claims in these papers clearly disagree.</Empty>
       )}
-    </div>
+    </Page>
   )
 }

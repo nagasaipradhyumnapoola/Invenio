@@ -1,27 +1,29 @@
 """
-Single-Topic Interdisciplinary Discovery Radar (v2 — Rule-Guided + Live Agent Chain).
+Single-topic Interdisciplinary Discovery Radar: runs the five discovery agents and
+streams each step live.
 
-Streams real step-by-step execution events (AGY-style chain) showing:
-  1. analyze_seed          — Multi-source fetch (EuropePMC + arXiv + OpenAlex + Wikipedia) & mechanism extraction
-  2. plan_search           — Guided query planning (priors + Swanson ABC + atlas, strict diversity)
-  3. guided_search         — Targeted mechanism-anchored search across distant fields
-  4. score_and_prune       — Hard specificity gate (rejects buzzword collisions) + 5-axis rubric + unique names
-  5. audit_and_synthesize  — Rosetta Stone, Skeptic verdict, constellation graph, optional LLM upgrade
+  1. analyze_seed    fetch the topic's own papers
+  2. frame_problem   Problem agent: what is the topic stuck on?
+  3. plan_search     Field scouts: who already solves that?
+  4. guided_search   parallel literature search across those fields
+  5. score_and_prune evidence gate and scoring
+  6. translate       Translator agent: concept-by-concept mapping
+  7. predict         Predictor agent: the new field, an experiment, a falsifier
+  8. skeptic         Skeptic agent: rejects or downgrades ideas
+
+With a cutoff year only literature from that time is used (no Wikipedia, no modern hints).
 """
 
 import asyncio
 import hashlib
-import json
 import logging
 import math
-import os
-import re
 import time
-from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Set
+from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Set, Tuple
 
-import httpx
 from pydantic import BaseModel, Field
 
+from app.core.store import is_serverless
 from app.cross_domain.agents import (
     DomainScoutAgent,
     EvidenceNoveltyAgent,
@@ -32,11 +34,30 @@ from app.cross_domain.agents import (
     fetch_intersection_trend,
     find_shared_citations,
 )
-from app.cross_domain.atlas_expanded import EXPANDED_ATLAS, THINKING_LENSES
+from app.cross_domain.atlas_expanded import THINKING_LENSES
 from app.cross_domain.critic import build_deterministic_rosetta, evaluate_skeptic_deterministic
+from app.cross_domain.discovery_agents import (
+    FUNCTIONS,
+    Basis,
+    CardBrief,
+    Channel,
+    FieldTarget,
+    Prediction,
+    ProblemFrame,
+    field_name,
+    frame_problem,
+    lower_verdict,
+    on_field_papers,
+    open_llm_session,
+    predict,
+    review,
+    rule_prediction,
+    scout_fields,
+    solving_papers,
+    translate,
+)
 from app.cross_domain.mechanisms import (
     MECHANISMS,
-    infer_domain_group,
     score_text_mechanisms,
 )
 from app.cross_domain.models import (
@@ -48,13 +69,10 @@ from app.cross_domain.models import (
     SwansonBridge,
     YearTrendPoint,
 )
+from app.cross_domain import reasoning
 from app.cross_domain.rules import (
-    MECHANISM_SEARCH_ANCHORS,
     compute_5_axis_rating,
-    filter_specific_terms,
-    get_guided_targets,
     is_bridge_specific_enough,
-    pick_unique_emergent_name,
 )
 from app.cross_domain.text_math import compute_tfidf_vectors, sparse_cosine
 from app.cross_domain.web_search import (
@@ -73,6 +91,8 @@ class ChainStepEvent(BaseModel):
     status: Literal["running", "done", "warning"]
     summary: str = ""
     details: List[str] = Field(default_factory=list)
+    thoughts: List[reasoning.Thought] = Field(default_factory=list)
+    basis: Optional[Basis] = None
     duration_ms: int = 0
 
 
@@ -103,7 +123,10 @@ class PossibilityCard(BaseModel):
     discipline_group: str
     lens: str = "mechanism"
     lens_label: str = "Mechanism Analogy"
-    source_channel: Literal["guided", "atlas", "swanson_abc", "wikipedia_link"]
+    source_channel: Channel
+    problem_solved: str = ""
+    known_solution: str = ""
+    prediction: Optional[Prediction] = None
     search_query_used: str = ""
     emergent_topic_name: str
     headline: str
@@ -149,238 +172,14 @@ class TopicRadarResult(BaseModel):
     radar_nodes: List[RadarNode] = Field(default_factory=list)
     radar_edges: List[RadarEdge] = Field(default_factory=list)
     llm_enhanced: bool = False
+    problem_frame: Optional[ProblemFrame] = None
+    source_warnings: List[str] = Field(default_factory=list)
+    agent_basis: Dict[str, Basis] = Field(default_factory=dict)
     summary: Dict[str, Any] = Field(default_factory=dict)
 
 
-def _select_guided_diverse_targets(
-    seed_topic: str,
-    sig_seed: DomainSignature,
-    swanson_pivots: List[SwansonBridge],
-    wiki_links: Optional[List[str]] = None,
-    max_results: int = 0,
-) -> List[Dict[str, str]]:
-    """
-    Multi-lens candidate planner (NO artificial 5-result cap!):
-    When max_results <= 0, gathers up to 14 strong, diverse candidates across
-    ALL 5 thinking lenses (mechanism, math_iso, biomimicry, open_web, problem_fix).
-    Never returns the seed topic's own discipline group.
-    """
-    seed_low = seed_topic.lower()
-    seed_group = infer_domain_group(seed_topic)
-    seed_fields_low = {f.lower() for f in sig_seed.top_fields}
-    seed_tokens = set(re.findall(r"[a-zA-Z]{3,}", seed_low))
-    mechs_seed = sig_seed.mechanism_scores
-    top_seed_mids = [m for m, _ in sorted(mechs_seed.items(), key=lambda x: x[1], reverse=True)[:6]]
-
-    pool: List[Dict[str, Any]] = []
-
-    # 1. Guided high-precision priors (still searched live!)
-    for t_domain, anchor in get_guided_targets(seed_topic):
-        t_group = infer_domain_group(t_domain)
-        if t_group == seed_group and seed_group != "general":
-            continue
-        pool.append({
-            "domain": t_domain,
-            "group": t_group if t_group != "general" else f"guided_{t_domain[:10]}",
-            "channel": "guided",
-            "lens": "mechanism",
-            "anchor": anchor,
-            "priority": 1.40,
-        })
-
-    # 2. Open-world Swanson ABC pivots
-    for sw in swanson_pivots:
-        tf = sw.target_field.strip()
-        if not tf or tf.lower() in seed_fields_low or tf.lower() in seed_low:
-            continue
-        tf_group = infer_domain_group(tf)
-        if tf_group == seed_group and seed_group != "general":
-            continue
-        pool.append({
-            "domain": tf.lower(),
-            "group": tf_group if tf_group != "general" else f"sw_{tf.lower()[:10]}",
-            "channel": "swanson_abc",
-            "lens": "open_web",
-            "anchor": sw.b_term,
-            "priority": 1.25,
-        })
-
-    # 3. Open-web Wikipedia related/outgoing concepts (balanced cap so open_web enriches without flooding)
-    wiki_added = 0
-    for lk in (wiki_links or []):
-        if wiki_added >= 4:
-            break
-        lk_low = lk.lower().strip()
-        if lk_low in seed_low or seed_low in lk_low or "(" in lk_low:
-            continue
-        lk_group = infer_domain_group(lk_low)
-        if lk_group == seed_group and seed_group != "general":
-            continue
-        if len(lk_low.split()) > 4:
-            continue
-        if lk_group == "general":
-            lk_group = f"web_{lk_low.split()[0][:10]}"
-        anchor = MECHANISM_SEARCH_ANCHORS.get(top_seed_mids[0], "") if top_seed_mids else ""
-        pool.append({
-            "domain": lk_low,
-            "group": lk_group,
-            "channel": "wikipedia_link",
-            "lens": "open_web",
-            "anchor": anchor,
-            "priority": 1.02 - (wiki_added * 0.03),
-        })
-        wiki_added += 1
-
-    # 4. Expanded 54-domain multi-lens atlas
-    for entry in EXPANDED_ATLAS:
-        dname = entry["domain"]
-        dlow = dname.lower()
-        dgroup = entry["group"]
-        dlens = entry.get("lens", "mechanism")
-        if dlow in seed_low or seed_low in dlow:
-            continue
-        if dgroup == seed_group and seed_group != "general":
-            continue
-        dtokens = set(re.findall(r"[a-zA-Z]{3,}", dlow))
-        if seed_tokens and dtokens and len(seed_tokens & dtokens) / max(1, len(seed_tokens | dtokens)) >= 0.34:
-            continue
-
-        cand_mechs = set(entry["mechanisms"])
-        shared = [m for m in top_seed_mids if m in cand_mechs]
-        if not shared and mechs_seed:
-            continue
-        if shared:
-            best_mid = shared[0]
-            anchor = MECHANISM_SEARCH_ANCHORS.get(best_mid, "")
-            analogy = sum(mechs_seed.get(m, 0) for m in shared) / max(1.0, min(len(cand_mechs), 3))
-            prio = min(1.05, analogy) + 0.10 * len(shared)
-        else:
-            # Fallback for sparse abstracts: still explore diverse lenses
-            anchor = ""
-            prio = 0.35
-        pool.append({
-            "domain": dname,
-            "group": dgroup,
-            "channel": "atlas",
-            "lens": dlens,
-            "anchor": anchor,
-            "priority": prio,
-        })
-
-    pool.sort(key=lambda c: c["priority"], reverse=True)
-
-    # Smart multi-lens diversity: first pass picks 1 per discipline group,
-    # second pass fills remaining slots (up to cap) from distinct domains so
-    # unlimited mode returns 10-14+ rich multi-lens possibilities!
-    target_cap = 18 if max_results <= 0 else min(25, max_results + 3)
-    picked: List[Dict[str, str]] = []
-    group_counts: Dict[str, int] = {}
-    used_domains: Set[str] = set()
-
-    for max_per_group in (1, 2):
-        for c in pool:
-            if len(picked) >= target_cap:
-                break
-            if c["domain"] in used_domains:
-                continue
-            if group_counts.get(c["group"], 0) >= max_per_group:
-                continue
-            used_domains.add(c["domain"])
-            group_counts[c["group"]] = group_counts.get(c["group"], 0) + 1
-            picked.append({
-                "domain": c["domain"],
-                "group": c["group"],
-                "channel": c["channel"],
-                "lens": c.get("lens", "mechanism"),
-                "anchor": c["anchor"],
-            })
-
-    return picked
-
-
-async def _optional_llm_polish_cards(
-    seed_topic: str,
-    cards: List[PossibilityCard],
-    llm_provider: Optional[str],
-    llm_api_key: Optional[str],
-) -> bool:
-    if llm_provider and llm_provider.strip().lower() == "none":
-        return False
-
-    gemini_key = (llm_api_key if llm_provider == "gemini" else None) or os.getenv("GEMINI_API_KEY")
-    openai_key = (llm_api_key if llm_provider == "openai" else None) or os.getenv("OPENAI_API_KEY")
-
-    provider, api_key = None, None
-    if llm_provider == "openai" and openai_key:
-        provider, api_key = "openai", openai_key
-    elif llm_provider == "gemini" and gemini_key:
-        provider, api_key = "gemini", gemini_key
-    elif gemini_key:
-        provider, api_key = "gemini", gemini_key
-    elif openai_key:
-        provider, api_key = "openai", openai_key
-    if not provider or not api_key or not cards:
-        return False
-
-    summary_in = [
-        {
-            "id": c.id,
-            "target_domain": c.target_domain,
-            "mechanisms": [m.label for m in c.shared_mechanisms[:3]],
-            "seed_paper": c.seed_paper_title,
-            "target_paper": c.target_paper_title,
-            "overall_rating": c.opportunity_score,
-        }
-        for c in cards
-    ]
-    prompt = (
-        f"You are a sharp scientific editor. A scientist entered ONE topic: '{seed_topic}'. "
-        "Rewrite each interdisciplinary bridge with crisp, concrete, non-repetitive prose grounded strictly in the provided evidence. "
-        'Return strict JSON: {"items": [{"id": str, "emergent_topic_name": str, "headline": str, "why_it_connects": str, "how_it_works": str, "what_it_could_become": str, "research_question": str}]}.\n'
-        f"{json.dumps(summary_in)}"
-    )
-    try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            if provider == "gemini":
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
-                resp = await client.post(
-                    url,
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.3},
-                    },
-                )
-                resp.raise_for_status()
-                raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            else:
-                resp = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json={
-                        "model": "gpt-4o-mini",
-                        "temperature": 0.3,
-                        "response_format": {"type": "json_object"},
-                        "messages": [{"role": "user", "content": prompt}],
-                    },
-                )
-                resp.raise_for_status()
-                raw = resp.json()["choices"][0]["message"]["content"]
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw.strip())
-        parsed = json.loads(cleaned)
-        by_id = {c.id: c for c in cards}
-        for item in parsed.get("items", []):
-            card = by_id.get(item.get("id"))
-            if not card:
-                continue
-            for field in ("emergent_topic_name", "headline", "why_it_connects", "how_it_works", "what_it_could_become", "research_question"):
-                val = item.get(field)
-                if isinstance(val, str) and val.strip():
-                    setattr(card, field, val.strip())
-            card.skeptic_verdict.llm_powered = True
-        return True
-    except Exception as e:
-        logger.warning(f"Optional LLM polish skipped ({provider}): {e}")
-        return False
+def card_id(seed: str, field: str) -> str:
+    return "poss_" + hashlib.sha1(f"{seed.lower()}:{field.lower()}".encode("utf-8")).hexdigest()[:8]
 
 
 class InterdisciplinaryRadar:
@@ -407,6 +206,9 @@ class InterdisciplinaryRadar:
             raise ValueError("Research topic cannot be empty")
 
         chain: List[ChainStepEvent] = []
+        basis: Dict[str, Basis] = {}
+        # Vercel stops a request at 60 seconds, so leave room for the searches.
+        llm = open_llm_session(llm_provider, llm_api_key, budget_seconds=45 if is_serverless() else 120)
 
         def emit_done(step: ChainStepEvent) -> Tuple[str, ChainStepEvent]:
             chain.append(step)
@@ -418,13 +220,16 @@ class InterdisciplinaryRadar:
 
         seed_res, seed_wiki = await asyncio.gather(
             guided_multi_source_search(seed, limit=14, max_year=max_year),
-            fetch_wikipedia_summary(seed),
+            fetch_wikipedia_summary(seed) if not max_year else asyncio.sleep(0),
             return_exceptions=True,
         )
         if isinstance(seed_res, tuple):
-            seed_papers, _, seed_sources = seed_res
+            seed_papers, openalex_total, seed_sources = seed_res
         else:
+            openalex_total = None
             seed_papers, seed_sources = [], {"europepmc": 0, "arxiv": 0, "openalex": 0}
+        if max_year:
+            seed_papers = [p for p in seed_papers if p.year is not None and p.year <= max_year]
         wiki_data = seed_wiki if isinstance(seed_wiki, dict) else None
 
         sig_seed = build_domain_signature(seed, seed_papers)
@@ -433,7 +238,7 @@ class InterdisciplinaryRadar:
 
         src_summary = ", ".join(f"{k} {v}" for k, v in seed_sources.items() if v > 0) or "limited sources"
         step1_details = [
-            f"Retrieved {len(seed_papers)} papers with abstracts ({src_summary})",
+            f"Retrieved {len(seed_papers)} papers ({src_summary})",
         ]
         if wiki_data:
             step1_details.append(f'Wikipedia context: "{wiki_data["title"]}"')
@@ -449,61 +254,71 @@ class InterdisciplinaryRadar:
                 status="done" if seed_papers else "warning",
                 summary=f"{len(seed_papers)} papers · {len(sig_seed.top_mechanisms)} mechanisms · {len(seed_limitations)} limitations",
                 details=step1_details,
+                thoughts=reasoning.reading(seed, seed_papers, sig_seed, seed_limitations, max_year),
                 duration_ms=int((time.time() - t0) * 1000),
             )
         )
 
-        # ── STEP 2: Plan Guided Cross-Domain Searches (5 Lenses) ───
+        # ── Problem agent ──────────────────────────────────────────
         t1 = time.time()
-        yield ("step", ChainStepEvent(step_id="plan_search", title="Planning multi-lens cross-domain searches", status="running"))
+        yield ("step", ChainStepEvent(step_id="frame_problem", title="Problem agent: finding what the topic is stuck on", status="running"))
+        frame = await frame_problem(seed, seed_papers, seed_limitations, sig_seed, max_year, llm)
+        basis["problem"] = frame.basis
+        yield emit_done(
+            ChainStepEvent(
+                step_id="frame_problem",
+                title="Problem agent: finding what the topic is stuck on",
+                status="done",
+                summary=frame.needs[0].statement,
+                details=[n.statement for n in frame.needs],
+                thoughts=reasoning.framing(frame),
+                basis=basis["problem"],
+                duration_ms=int((time.time() - t1) * 1000),
+            )
+        )
+
+        # ── Field scouts ───────────────────────────────────────────
+        t1 = time.time()
+        yield ("step", ChainStepEvent(step_id="plan_search", title="Field scouts: choosing who may already solve it", status="running"))
 
         swanson_res, wiki_links_res = await asyncio.gather(
             self.scout.discover_swanson_bridges(seed, sig_seed, max_year=max_year, limit=5),
-            fetch_wikipedia_links(seed, limit=12),
+            fetch_wikipedia_links(seed, limit=12) if not max_year else asyncio.sleep(0, result=[]),
             return_exceptions=True,
         )
         swanson_pivots = swanson_res if isinstance(swanson_res, list) else []
         wiki_links = wiki_links_res if isinstance(wiki_links_res, list) else []
-        targets = _select_guided_diverse_targets(
-            seed, sig_seed, swanson_pivots, wiki_links=wiki_links, max_results=max_results
-        )
-
-        lens_counts: Dict[str, int] = {}
-        for t in targets:
-            lens_counts[t.get("lens", "mechanism")] = lens_counts.get(t.get("lens", "mechanism"), 0) + 1
-        lens_summary = ", ".join(f"{THINKING_LENSES.get(k, {}).get('label', k)} ({v})" for k, v in lens_counts.items())
-        step2_details = [
-            f"[{THINKING_LENSES.get(t.get('lens', 'mechanism'), {}).get('label', t.get('lens'))}] {t['domain'].title()} ({t['channel']}) — \"{t['domain']} {t['anchor'][:30]}\""
-            for t in targets
-        ]
+        limit = 16 if max_results <= 0 else min(25, max_results + 3)
+        targets = await scout_fields(seed, frame, swanson_pivots, wiki_links, limit, max_year, llm)
+        basis["scout"] = "llm" if any(t.channel == "llm_scout" for t in targets) else "rules"
         yield emit_done(
             ChainStepEvent(
                 step_id="plan_search",
-                title="Planning multi-lens cross-domain searches",
-                status="done",
-                summary=f"{len(targets)} fields across {len(lens_counts)} lenses" + (f" · {len(wiki_links)} Wiki links" if wiki_links else ""),
-                details=[f"Lenses: {lens_summary}"] + step2_details,
+                title="Field scouts: choosing who may already solve it",
+                status="done" if targets else "warning",
+                summary=f"{len(targets)} fields across {len({t.group for t in targets})} disciplines",
+                details=[f"{t.field.title()}: {t.known_solution or FUNCTIONS[t.function]['ask']}" for t in targets],
+                thoughts=reasoning.scouting(targets),
+                basis=basis["scout"],
                 duration_ms=int((time.time() - t1) * 1000),
             )
         )
 
         # ── STEP 3: Guided Multi-Source Search ─────────────────────
         t2 = time.time()
-        yield ("step", ChainStepEvent(step_id="guided_search", title="Searching distant literatures & Wikipedia", status="running"))
+        yield ("step", ChainStepEvent(step_id="guided_search", title="Searching every field in parallel", status="running"))
 
         sem = asyncio.Semaphore(4)
         fetched_bundles: List[Dict[str, Any]] = []
 
-        async def _fetch_target(tgt: Dict[str, str]) -> Optional[Dict[str, Any]]:
-            td = tgt["domain"]
-            anchor = tgt.get("anchor", "")
-            # Guided query uses mechanism anchor for high-precision papers!
-            guided_q = f"{td} {anchor}".strip() if anchor else td
+        async def _fetch_target(tgt: FieldTarget) -> Optional[Dict[str, Any]]:
+            td = tgt.field
+            guided_q = tgt.query
             async with sem:
                 t_res, i_res, t_wiki, trend = await asyncio.gather(
                     guided_multi_source_search(guided_q, limit=10, max_year=max_year),
-                    guided_multi_source_search(f"{seed} {td}", limit=5, max_year=max_year, prefer_epmc=True),
-                    fetch_wikipedia_summary(td),
+                    guided_multi_source_search(f"{seed} {td}", limit=5, max_year=max_year, use_crossref=False),
+                    fetch_wikipedia_summary(td) if not max_year else asyncio.sleep(0),
                     fetch_intersection_trend(f"{seed} {td}", max_year=max_year),
                     return_exceptions=True,
                 )
@@ -511,10 +326,11 @@ class InterdisciplinaryRadar:
                     t_papers, _, t_src = t_res
                 else:
                     t_papers, t_src = [], {}
-                # If anchored query returned too few, broaden once to the target field itself
-                if len(t_papers) < 3 and anchor:
-                    fb = await guided_multi_source_search(td, limit=8, max_year=max_year)
-                    t_papers = (t_papers + fb[0])[:10]
+                # Broaden once if too few of the papers are about this field and what it solves
+                if len(solving_papers(tgt.function, on_field_papers(tgt, t_papers, max_year), seed)) < 2:
+                    fb = await guided_multi_source_search(field_name(td, max_year), limit=20, max_year=max_year)
+                    known_ids = {p.id for p in t_papers}
+                    t_papers = t_papers + [p for p in fb[0] if p.id not in known_ids]
                     t_src = fb[2]
 
                 if isinstance(i_res, tuple):
@@ -533,15 +349,31 @@ class InterdisciplinaryRadar:
                     "trend": trend if isinstance(trend, list) else [],
                 }
 
-        raw_bundles = await asyncio.gather(*[_fetch_target(t) for t in targets], return_exceptions=True)
-        for b in raw_bundles:
-            if isinstance(b, dict):
-                fetched_bundles.append(b)
+        # Report each field as soon as its papers arrive, so the wait shows real work
+        search_thoughts: List[reasoning.Thought] = []
+        tasks = [asyncio.create_task(_fetch_target(t)) for t in targets]
+        try:
+            for finished in asyncio.as_completed(tasks):
+                try:
+                    b = await finished
+                except Exception as e:
+                    logger.warning(f"A field search failed: {e}")
+                    continue
+                search_thoughts.append(reasoning.searched(b["target"], b["query_used"], b["target_papers"], b["inter_count"]))
+                yield ("step", ChainStepEvent(
+                    step_id="guided_search", title="Searching every field in parallel", status="running",
+                    summary=f"{len(search_thoughts)} of {len(targets)} fields searched", thoughts=list(search_thoughts),
+                ))
+        finally:
+            for task in tasks:
+                task.cancel()
+        # Back in the scouts' order, so ties in the ranking do not depend on network speed
+        fetched_bundles += [t.result() for t in tasks if not t.cancelled() and not t.exception()]
 
         total_t_papers = sum(len(b["target_papers"]) for b in fetched_bundles)
         wiki_hits = sum(1 for b in fetched_bundles if b["wiki"])
         step3_details = [
-            f"{b['target']['domain'].title()}: {len(b['target_papers'])} papers"
+            f"{b['target'].field.title()}: {len(b['target_papers'])} papers"
             + (f", {b['inter_count']:,} OpenAlex A∩B" if b["inter_count"] is not None else ", count unverified")
             + (" · Wiki ✓" if b["wiki"] else "")
             for b in fetched_bundles
@@ -549,10 +381,11 @@ class InterdisciplinaryRadar:
         yield emit_done(
             ChainStepEvent(
                 step_id="guided_search",
-                title="Searching distant literatures & Wikipedia",
+                title="Searching every field in parallel",
                 status="done" if total_t_papers else "warning",
                 summary=f"{total_t_papers} target papers · {wiki_hits} Wikipedia summaries",
                 details=step3_details,
+                thoughts=search_thoughts or [reasoning.Thought(kind="noticed", text="No search came back.")],
                 duration_ms=int((time.time() - t2) * 1000),
             )
         )
@@ -567,19 +400,27 @@ class InterdisciplinaryRadar:
 
         candidate_cards: List[PossibilityCard] = []
         rejected: List[Dict[str, str]] = []
-        used_names: Set[str] = set()
-        used_templates: Set[str] = set()
+        keep_thoughts: Dict[str, reasoning.Thought] = {}
 
         for bundle in fetched_bundles:
             tgt = bundle["target"]
-            td = tgt["domain"]
+            td = tgt.field
             t_list = [
-                p for p in bundle["target_papers"]
+                p for p in on_field_papers(tgt, bundle["target_papers"], max_year)
                 if p.id not in seed_ids and p.title.lower().strip() not in seed_titles
             ]
             if not t_list:
-                rejected.append({"domain": td, "reason": "No distinct real papers retrieved for target field."})
+                rejected.append({"domain": td, "reason": f"None of the papers found are really about {td}."})
                 continue
+
+            evidence = solving_papers(tgt.function, t_list, seed)
+            if not evidence:
+                rejected.append({"domain": td, "reason": f"Its papers do not address: {FUNCTIONS[tgt.function]['ask']}"})
+                continue
+            # Lead with the papers that show the solution
+            evidence_ids = {p.id for p in evidence}
+            t_list = evidence + [p for p in t_list if p.id not in evidence_ids]
+            need = next((n.statement for n in frame.needs if n.function == tgt.function), frame.needs[0].statement)
 
             sig_t = build_domain_signature(td, t_list)
             shared_cits = await find_shared_citations(seed_papers, t_list, max_results=4)
@@ -649,16 +490,14 @@ class InterdisciplinaryRadar:
 
             # Hard quality gate! Reject pure generic buzzword overlap
             passed, gate_reason = is_bridge_specific_enough(mech_matches, best_sem)
-            if not passed:
+            # Two papers that address the need itself are better evidence than shared vocabulary
+            if not passed and len(evidence) < 2:
                 rejected.append({"domain": td, "reason": gate_reason})
                 continue
 
             # Honest intersection count (NEVER fake 0 on API 429!)
             raw_inter_count: Optional[int] = bundle["inter_count"]
-            if raw_inter_count is not None:
-                ws_novelty, maturity = _compute_white_space_novelty(raw_inter_count)
-            else:
-                ws_novelty, maturity = None, "unverified"
+            ws_novelty, maturity = _compute_white_space_novelty(raw_inter_count)
 
             # Limitation -> method check
             t_claims = self.evidencer._extract_claims(t_list, td)
@@ -675,20 +514,22 @@ class InterdisciplinaryRadar:
                 has_limitation_fix=bool(lim_pairs),
                 wiki_context_hit=bool(bundle["wiki"]),
             )
+            # Meeting the need counts most; the older rubric checks the evidence around it
+            problem_fit = tgt.fit * (0.5 + 0.5 * min(1.0, len(evidence) / 4))
+            rating["problem_fit"] = round(problem_fit, 3)
+            rating["overall"] = round(0.55 * problem_fit + 0.45 * rating["overall"], 3)
             opp_score = rating["overall"]
             analogy_score = rating["mechanism_specificity"]
 
-            # Unique non-repetitive emergent field name
-            emergent_name = pick_unique_emergent_name(seed, td, mech_matches, used_names, used_templates)
-
+            suggestion = rule_prediction(seed, td, need, evidence)
             rosetta = build_deterministic_rosetta(seed, td, mech_matches[:4])
             verdict = evaluate_skeptic_deterministic(
                 domain_a=seed,
                 domain_b=td,
                 domain_distance=domain_distance,
                 analogy_score=analogy_score,
-                intersection_count=raw_inter_count or 0,
-                maturity_stage=maturity if maturity != "unverified" else "emerging",
+                intersection_count=raw_inter_count,
+                maturity_stage=maturity,
                 mechanism_matches=mech_matches,
                 shared_citations=shared_cits,
                 lim_method_pairs=lim_pairs,
@@ -697,50 +538,37 @@ class InterdisciplinaryRadar:
             )
 
             top_m = mech_matches[0] if mech_matches else None
-            if top_m:
-                ta_spec = filter_specific_terms(top_m.matched_terms_a)[:3] or top_m.matched_terms_a[:3]
-                tb_spec = filter_specific_terms(top_m.matched_terms_b)[:3] or top_m.matched_terms_b[:3]
-                ta_str = ", ".join(ta_spec) or seed
-                tb_str = ", ".join(tb_spec) or td
-                why = f"Both '{seed}' ({ta_str}) and '{td}' ({tb_str}) rely on {top_m.label}."
-                if shared_cits:
-                    why += f" Backed by {len(shared_cits)} shared foundational citation(s)."
-                how = (
-                    f"Adapt {td}'s approach to {top_m.label.lower()} — e.g. principles from '{best_pb.title[:68]}' — "
-                    f"into '{seed}' (guided query: \"{bundle['query_used']}\")."
-                )
-                if lim_pairs:
-                    how += f" Direct bottleneck match: {lim_pairs[0].rationale}"
-                inter_note = f"{raw_inter_count:,} OpenAlex works indexed together ({maturity})" if raw_inter_count is not None else "OpenAlex count unverified (API limit)"
-                what_next = f"Could evolve into **{emergent_name}** — currently {inter_note}."
-                rq = f"Can {td} methods for '{top_m.label}' ({tb_str}) unlock new capabilities in {seed} ({ta_str})?"
-                apps = [f"{emergent_name} method or model", f"Cross-domain benchmark ({seed} × {td})", f"High-novelty paper direction"]
-            else:
-                why = f"Semantic analogy (cosine {best_sem:.2f}) connecting '{seed}' and '{td}' across distinct literatures."
-                how = f"Test whether ideas in '{best_pb.title[:68]}' generalize to '{best_pa.title[:68]}'."
-                what_next = f"Early-stage exploratory direction toward **{emergent_name}**."
-                rq = f"Which concrete failure mode in {seed} mirrors a solved problem in {td}?"
-                apps = [f"{emergent_name} scoping study"]
+            why = f"{seed[:1].upper()}{seed[1:]} needs an answer to: {need} "
+            why += tgt.known_solution or f"Researchers in {td} study exactly that."
+            if shared_cits:
+                why += f" Both fields also cite {len(shared_cits)} of the same work(s)."
+            how = f"Start from '{evidence[0].title}' ({evidence[0].year or 'year unknown'}) and carry its mechanism into {seed}."
+            if lim_pairs:
+                how += f" Direct bottleneck match: {lim_pairs[0].rationale}"
 
             top_ta = top_m.matched_terms_a[:3] if top_m else []
             top_tb = top_m.matched_terms_b[:3] if top_m else []
-            lens_id = tgt.get("lens", "mechanism")
+            lens_id = tgt.lens
+            keep_thoughts[td] = reasoning.kept(tgt, need, evidence, len(t_list), opp_score)
             candidate_cards.append(
                 PossibilityCard(
-                    id=f"poss_{hashlib.sha1(f'{seed.lower()}:{td.lower()}'.encode('utf-8')).hexdigest()[:8]}",
+                    id=card_id(seed, td),
                     target_domain=td,
-                    discipline_group=tgt["group"],
+                    discipline_group=tgt.group,
                     lens=lens_id,
                     lens_label=THINKING_LENSES.get(lens_id, {}).get("label", "Mechanism Analogy"),
-                    source_channel=tgt["channel"],
+                    source_channel=tgt.channel,
+                    problem_solved=need,
+                    known_solution=tgt.known_solution,
+                    prediction=suggestion,
                     search_query_used=bundle["query_used"],
-                    emergent_topic_name=emergent_name,
-                    headline=f"{seed.title()} × {td.title()} → {emergent_name}",
+                    emergent_topic_name=suggestion.new_field,
+                    headline=f"{seed.title()} × {td.title()}",
                     why_it_connects=why,
                     how_it_works=how,
-                    what_it_could_become=what_next,
-                    research_question=rq,
-                    potential_applications=apps,
+                    what_it_could_become=suggestion.prediction,
+                    research_question=f"Can the way {td} answers this improve {seed}: {need}",
+                    potential_applications=[suggestion.first_experiment],
                     rating_breakdown=rating,
                     domain_distance=domain_distance,
                     analogy_score=analogy_score,
@@ -768,7 +596,7 @@ class InterdisciplinaryRadar:
         candidate_cards.sort(key=lambda c: c.opportunity_score, reverse=True)
         cards = candidate_cards if max_results <= 0 else candidate_cards[:max_results]
 
-        step4_details = [f"Kept {len(cards)} verified diverse possibilities (top: {cards[0].emergent_topic_name} · {int(cards[0].opportunity_score * 100)}%)" if cards else "No candidates passed specificity rules"]
+        step4_details = [f"Kept {len(cards)} verified diverse possibilities (top: {cards[0].emergent_topic_name} · {int(cards[0].opportunity_score * 100)}%)" if cards else "No candidate had enough evidence"]
         for rej in rejected:
             step4_details.append(f"Rejected {rej['domain'].title()}: {rej['reason']}")
 
@@ -779,15 +607,99 @@ class InterdisciplinaryRadar:
                 status="done" if cards else "warning",
                 summary=f"Kept {len(cards)} · rejected {len(rejected)} weak hit(s)",
                 details=step4_details,
+                thoughts=[keep_thoughts[c.target_domain] for c in cards]
+                + [reasoning.ruled_out(r["domain"], r["reason"]) for r in rejected],
                 duration_ms=int((time.time() - t3) * 1000),
             )
         )
 
-        # ── STEP 5: Synthesize & Optional LLM Polish ───────────────
-        t4 = time.time()
-        yield ("step", ChainStepEvent(step_id="audit_and_synthesize", title="Auditing evidence & building Rosetta Stone", status="running"))
+        # ── Translator, Predictor, Skeptic ─────────────────────────
+        seed_ids_cited = {p.id for p in seed_papers[:2]}
+        briefs = [
+            CardBrief(
+                id=c.id, field=c.target_domain, problem=c.problem_solved, known_solution=c.known_solution,
+                seed_ids=seed_ids_cited, target_ids={p.id for p in c.target_papers[:4]},
+                papers=c.target_papers[:4] + seed_papers[:2],
+            )
+            for c in cards[:8]
+        ]
+        by_id = {c.id: c for c in cards}
 
-        llm_enhanced = await _optional_llm_polish_cards(seed, cards, llm_provider, llm_api_key)
+        t4 = time.time()
+        title = "Translator agent: mapping concepts between fields"
+        yield ("step", ChainStepEvent(step_id="translate", title=title, status="running"))
+        translations = await translate(seed, briefs, max_year, llm)
+        basis["translator"] = "llm" if translations else "rules"
+        for cid, rows in translations.items():
+            by_id[cid].rosetta_stone = rows
+        yield emit_done(
+            ChainStepEvent(
+                step_id="translate", title=title, status="done",
+                summary=f"{sum(len(c.rosetta_stone) for c in cards)} concept mappings",
+                details=[f"{r.concept_b} = {r.concept_a}" for rows in translations.values() for r in rows][:12],
+                thoughts=reasoning.translating(cards[:8], bool(translations)),
+                basis=basis["translator"],
+                duration_ms=int((time.time() - t4) * 1000),
+            )
+        )
+
+        t4 = time.time()
+        title = "Predictor agent: imagining the new field"
+        yield ("step", ChainStepEvent(step_id="predict", title=title, status="running"))
+        predictions = await predict(seed, briefs, translations, max_year, llm)
+        basis["predictor"] = "llm" if predictions else "rules"
+        for cid, made in predictions.items():
+            card = by_id[cid]
+            card.prediction = made
+            card.emergent_topic_name = made.new_field
+            card.what_it_could_become = made.prediction
+            card.potential_applications = [made.first_experiment]
+        yield emit_done(
+            ChainStepEvent(
+                step_id="predict", title=title, status="done",
+                summary=f"{len(predictions)} predictions" if predictions else "Rule-based suggestions (add an LLM key for predictions)",
+                details=[f"{c.target_domain.title()}: {c.emergent_topic_name}" for c in cards],
+                thoughts=reasoning.predicting(cards),
+                basis=basis["predictor"],
+                duration_ms=int((time.time() - t4) * 1000),
+            )
+        )
+
+        t4 = time.time()
+        title = "Skeptic agent: trying to break each idea"
+        yield ("step", ChainStepEvent(step_id="skeptic", title=title, status="running"))
+        reviews = await review(seed, briefs, predictions, max_year, llm)
+        basis["skeptic"] = "llm" if reviews else "rules"
+        thrown_out: List[str] = []
+        thrown_reasons: Dict[str, str] = {}
+        for cid, rev in reviews.items():
+            card = by_id[cid]
+            if not rev.keep:
+                reason = "; ".join(rev.problems) or "Evidence too thin"
+                rejected.append({"domain": card.target_domain, "reason": f"Skeptic: {reason}"})
+                thrown_reasons[card.target_domain] = reason
+                thrown_out.append(f"Rejected {card.target_domain.title()}: {reason}")
+                continue
+            verdict = card.skeptic_verdict
+            verdict.verdict = lower_verdict(verdict.verdict, rev.verdict)
+            verdict.critiques = rev.problems + verdict.critiques
+            verdict.llm_powered = True
+        cards = [c for c in cards if c.id not in reviews or reviews[c.id].keep]
+        verdicts = [c.skeptic_verdict.verdict for c in cards]
+        strong_cnt = verdicts.count("Strong Isomorphism")
+        prom_cnt = verdicts.count("Promising — Needs Test")
+        weak_cnt = verdicts.count("Weak Metaphor")
+        yield emit_done(
+            ChainStepEvent(
+                step_id="skeptic", title=title, status="done" if cards else "warning",
+                summary=f"{strong_cnt} strong · {prom_cnt} promising · {weak_cnt} weak",
+                details=thrown_out + [f"{c.target_domain.title()}: {c.skeptic_verdict.verdict}" for c in cards],
+                thoughts=reasoning.doubting(cards, thrown_reasons),
+                basis=basis["skeptic"],
+                duration_ms=int((time.time() - t4) * 1000),
+            )
+        )
+        llm_enhanced = "llm" in basis.values()
 
         nodes: List[RadarNode] = [
             RadarNode(
@@ -807,7 +719,7 @@ class InterdisciplinaryRadar:
             angle = -math.pi / 2 + (2 * math.pi * idx) / n_cards
             nx = round(radius * math.cos(angle), 1)
             ny = round(radius * math.sin(angle), 1)
-            top_mech_lbl = card.shared_mechanisms[0].label if card.shared_mechanisms else "Analogy"
+            top_mech_lbl = card.shared_mechanisms[0].label if card.shared_mechanisms else card.lens_label
             nodes.append(
                 RadarNode(
                     id=card.id,
@@ -831,25 +743,6 @@ class InterdisciplinaryRadar:
                     weight=card.opportunity_score,
                 )
             )
-
-        strong_cnt = sum(1 for c in cards if c.skeptic_verdict.verdict == "Strong Isomorphism")
-        prom_cnt = sum(1 for c in cards if c.skeptic_verdict.verdict == "Promising — Needs Test")
-        weak_cnt = sum(1 for c in cards if c.skeptic_verdict.verdict == "Weak Metaphor")
-
-        yield emit_done(
-            ChainStepEvent(
-                step_id="audit_and_synthesize",
-                title="Auditing evidence & building Rosetta Stone",
-                status="done",
-                summary=f"{strong_cnt} Strong · {prom_cnt} Promising · {weak_cnt} Weak" + (" · LLM-refined" if llm_enhanced else ""),
-                details=[
-                    f"Built {sum(len(c.rosetta_stone) for c in cards)} Rosetta Stone mapping rows",
-                    f"Mapped {len(cards)} unique non-overlapping emerging fields",
-                    "LLM prose refinement enabled" if llm_enhanced else "Deterministic mode (add Gemini/OpenAI key in Settings for deeper critique)",
-                ],
-                duration_ms=int((time.time() - t4) * 1000),
-            )
-        )
 
         summary = {
             "seed_topic": seed,
@@ -880,6 +773,12 @@ class InterdisciplinaryRadar:
                 radar_nodes=nodes,
                 radar_edges=edges,
                 llm_enhanced=llm_enhanced,
+                problem_frame=frame,
+                agent_basis=basis,
+                source_warnings=[
+                    "OpenAlex did not answer, most likely because its free daily limit is used up. "
+                    "Results come from the other sources, and counts of existing work are unknown."
+                ] if openalex_total is None else [],
                 summary=summary,
             ),
         )

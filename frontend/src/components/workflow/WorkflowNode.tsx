@@ -1,63 +1,30 @@
 import { Handle, Position } from '@xyflow/react'
-import { motion } from 'framer-motion'
-import { CheckCircle2, Clock, XCircle, Loader2 } from 'lucide-react'
+import { Check, Loader2, X } from 'lucide-react'
+import { BorderBeam } from '@/components/ui/border-beam'
 import { IWorkflowNodeState } from '@/types'
 
-interface NodeProps {
-  data: IWorkflowNodeState
+const LOOK: Record<string, string> = {
+  pending: 'bg-muted text-muted-foreground',
+  running: 'bg-other',
+  completed: 'bg-own text-own-foreground',
+  failed: 'bg-destructive text-destructive-foreground',
 }
 
-export function WorkflowNode({ data }: NodeProps) {
-  const isRunning = data.status === 'running'
-  const isCompleted = data.status === 'completed'
-  const isFailed = data.status === 'failed'
-  
-  // Outer glow and border colors based on status
-  let borderColor = 'border-border'
-  let glowClass = ''
-  
-  if (isRunning) {
-    borderColor = 'border-primary'
-    glowClass = 'shadow-[0_0_15px_rgba(var(--primary),0.5)]'
-  } else if (isCompleted) {
-    borderColor = 'border-green-500/50'
-  } else if (isFailed) {
-    borderColor = 'border-destructive'
-  }
-
+export function WorkflowNode({ data }: { data: IWorkflowNodeState }) {
   return (
-    <motion.div
-      layout
-      className={`relative px-4 py-3 rounded-xl border-2 bg-card text-card-foreground min-w-[220px] transition-colors duration-300 z-10 ${borderColor} ${glowClass}`}
-    >
-      {/* Pulse rings for active state */}
-      {isRunning && (
-        <>
-          <div className="absolute inset-0 rounded-xl border border-primary animate-ping opacity-20 -z-10" />
-          <div className="absolute -inset-1 rounded-xl bg-primary/10 animate-pulse -z-10" />
-        </>
-      )}
-      <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-muted-foreground opacity-50" />
-      
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-sm font-bold truncate">{data.label}</h3>
-        
-        {/* Status Icon */}
-        {isRunning && <Loader2 className="w-4 h-4 text-primary animate-spin" />}
-        {isCompleted && <CheckCircle2 className="w-4 h-4 text-green-500" />}
-        {isFailed && <XCircle className="w-4 h-4 text-destructive" />}
-        {data.status === 'pending' && <Clock className="w-4 h-4 text-muted-foreground" />}
+    <div className={`relative w-64 rounded-2xl px-5 py-4 ${LOOK[data.status] || LOOK.pending}`}>
+      {data.status === 'running' && <BorderBeam size={90} duration={4} borderWidth={3} colorFrom="#e0925c" colorTo="#b9483a" />}
+      <Handle type="target" position={Position.Top} className="!opacity-0" />
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="truncate text-lg">{data.label}</h3>
+        {data.status === 'running' && <Loader2 className="size-5 shrink-0 animate-spin" aria-label="Working" />}
+        {data.status === 'completed' && <Check className="size-5 shrink-0" strokeWidth={3} aria-label="Done" />}
+        {data.status === 'failed' && <X className="size-5 shrink-0" strokeWidth={3} aria-label="Failed" />}
       </div>
-      
-      {/* Execution details */}
-      <div className="flex justify-between items-center text-[10px] text-muted-foreground mt-2 border-t pt-2">
-        <span>{data.execution_ms ? `${data.execution_ms}ms` : '--'}</span>
-        {data.confidence && (
-          <span className="text-primary font-medium">Conf: {(data.confidence * 100).toFixed(0)}%</span>
-        )}
-      </div>
-
-      <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-muted-foreground opacity-50" />
-    </motion.div>
+      <p className="text-sm">
+        {data.status === 'pending' ? 'Waiting' : data.status === 'running' ? 'Working' : data.status === 'failed' ? 'Failed' : `Done in ${((data.execution_ms || 0) / 1000).toFixed(1)} s`}
+      </p>
+      <Handle type="source" position={Position.Bottom} className="!opacity-0" />
+    </div>
   )
 }

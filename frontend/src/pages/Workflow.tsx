@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
-import { Play, Sparkles } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { startWorkflow } from '@/lib/api'
+import { Empty, Notice, Page } from '@/components/ui/kit'
 import { useWorkflow } from '@/hooks/useWorkflow'
 import { WorkflowCanvas } from '@/components/workflow/WorkflowCanvas'
 import { CopilotPanel } from '@/components/workflow/CopilotPanel'
@@ -17,7 +18,7 @@ export function Workflow() {
   const [query, setQuery] = useState(isDemo ? 'neurology + machine learning' : '')
   const [runId, setRunId] = useState<string | null>(null)
   const [isStarting, setIsStarting] = useState(false)
-  const [showSummary, setShowSummary] = useState(false)
+  const [startError, setStartError] = useState<string | null>(null)
   
   const { data: statusData, error } = useWorkflow(runId)
   const run = statusData?.run
@@ -30,19 +31,17 @@ export function Workflow() {
 
   // Auto-start demo mode
   useEffect(() => {
-    if (isDemo && !runId && !isStarting && query) {
+    if (isDemo && !runId && !isStarting && !startError && query) {
       const timer = setTimeout(() => {
         executeRun(query)
       }, 500)
       return () => clearTimeout(timer)
     }
-  }, [isDemo, runId, isStarting, query])
+  }, [isDemo, runId, isStarting, startError, query])
 
-  // Trigger summary overlay when completed, hydrate session store, and handle demo auto-redirect
+  // When finished, load the results into the other pages; a demo then opens its report
   useEffect(() => {
     if (run?.status === 'completed') {
-      if (!showSummary) setShowSummary(true)
-
       if (runId) {
         hydrateFromRun(runId)
       }
@@ -55,20 +54,21 @@ export function Workflow() {
         return () => clearTimeout(timer)
       }
     }
-  }, [run?.status, showSummary, isDemo, navigate, runId, hydrateFromRun])
+  }, [run?.status, isDemo, navigate, runId, hydrateFromRun])
 
   const executeRun = async (q: string) => {
     if (!q.trim()) return
     
     setIsStarting(true)
+    setStartError(null)
     setRunId(null)
-    setShowSummary(false)
     
     try {
       const res = await startWorkflow(q.trim())
       setRunId(res.run_id)
     } catch (err) {
       console.error(err)
+      setStartError(err instanceof Error ? err.message : 'Could not start the workflow.')
     } finally {
       setIsStarting(false)
     }
@@ -79,109 +79,32 @@ export function Workflow() {
     executeRun(query)
   }
 
-  const isWorkflowActive = runId !== null
+  const running = isStarting || run?.status === 'running'
 
   return (
-    <div className="flex w-full h-full relative overflow-hidden">
-      
-      {/* Central Canvas */}
-      <div className="flex-1 flex flex-col h-full relative min-w-0">
-        {/* Stacked non-overlapping header */}
-        <header className="shrink-0 z-20 px-6 py-4 flex flex-wrap items-center justify-between gap-4 border-b border-white/10 bg-background/95">
-          <div className="flex items-center gap-4">
-            <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center relative"
-              style={{
-                background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.2), rgba(217, 70, 239, 0.2))',
-                border: '1px solid rgba(139, 92, 246, 0.3)',
-                boxShadow: '0 8px 24px rgba(139, 92, 246, 0.2), inset 0 1px 0 rgba(255,255,255,0.1)',
-              }}
-            >
-              <Sparkles className="w-5 h-5 text-violet-400" />
-            </div>
-            <div>
-              <h1 className="text-xl font-extrabold tracking-tight text-white mb-0.5 drop-shadow-sm">AI Research Copilot</h1>
-              <p className="text-xs font-medium text-slate-400">
-                Autonomous sequential research workflow
-              </p>
-            </div>
+    <Page title="Research copilot" intro="Reads the papers on one topic in full and writes a report: summary, gaps, contradictions and references.">
+      <form onSubmit={handleRun} className="mb-8 flex max-w-2xl flex-col gap-3 sm:flex-row">
+        <label htmlFor="workflow-topic" className="sr-only">Topic for the report</label>
+        <input id="workflow-topic" className="field" placeholder="Topic, or two joined with +" value={query} onChange={(e) => setQuery(e.target.value)} disabled={running} />
+        <button className="btn btn-primary" disabled={!query.trim() || running}>
+          {running && <Loader2 className="size-4 animate-spin" />}
+          {running ? 'Writing' : 'Write a report'}
+        </button>
+      </form>
+
+      <div className="space-y-6">
+        {startError && <Notice tone="error">The report could not be started: {startError}</Notice>}
+        {error && <Notice tone="error">Lost contact with the running report: {error.message}</Notice>}
+        {run?.status === 'completed' && run.summary && runId && <SummaryPanel runId={runId} summary={run.summary} />}
+        {runId ? (
+          <div className="grid gap-6 lg:h-[70vh] lg:grid-cols-[minmax(0,1fr)_22rem]">
+            <div className="flex h-[60vh] overflow-hidden rounded-3xl border lg:h-auto"><WorkflowCanvas nodesState={run?.nodes || []} /></div>
+            <CopilotPanel logs={run?.logs || []} />
           </div>
-
-          <form onSubmit={handleRun} className="flex gap-3">
-            <input
-              type="text"
-              placeholder="Enter research topic..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              disabled={isStarting || (run && run.status === 'running')}
-              className="w-96 px-5 py-3 rounded-2xl text-sm font-medium transition-all disabled:opacity-50 text-white placeholder:text-slate-500 focus:outline-none"
-              style={{
-                background: 'rgba(255,255,255,0.04)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                backdropFilter: 'blur(16px)',
-                boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.2)',
-              }}
-              onFocus={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(139, 92, 246, 0.5)';
-                e.currentTarget.style.boxShadow = '0 0 0 3px rgba(139, 92, 246, 0.1), 0 0 24px rgba(139, 92, 246, 0.2)';
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.borderColor = 'rgba(255,255,255,0.1)';
-                e.currentTarget.style.boxShadow = 'inset 0 2px 4px rgba(0,0,0,0.2)';
-              }}
-            />
-            <button
-              type="submit"
-              disabled={!query.trim() || isStarting || (run && run.status === 'running')}
-              className="btn-gradient px-6 py-3 rounded-2xl font-bold flex items-center gap-2 text-white shadow-xl shadow-violet-500/20 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-            >
-              {isStarting ? <Sparkles className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" fill="currentColor" />}
-              Run Research
-            </button>
-          </form>
-        </header>
-
-        {/* Canvas or Empty State */}
-        {isWorkflowActive ? (
-          <WorkflowCanvas nodesState={run?.nodes || []} />
         ) : (
-          <div className="flex-1 flex flex-col items-center justify-center text-center p-8 animate-in fade-in slide-in-from-bottom-8 duration-700">
-            <div
-              className="w-24 h-24 rounded-[2rem] flex items-center justify-center mb-8 relative"
-              style={{
-                background: 'linear-gradient(135deg, rgba(139, 92, 246, 0.15), rgba(217, 70, 239, 0.15))',
-                border: '1px solid rgba(139, 92, 246, 0.2)',
-                boxShadow: '0 16px 48px rgba(139, 92, 246, 0.2), inset 0 1px 0 rgba(255,255,255,0.1)',
-              }}
-            >
-              <div className="absolute inset-0 bg-gradient-radial from-violet-500/30 to-transparent blur-xl rounded-full animate-pulse" />
-              <Sparkles className="w-12 h-12 text-violet-400 relative z-10" />
-            </div>
-            <h2 className="text-4xl font-extrabold mb-4 text-white tracking-tight">Ready to Orchestrate</h2>
-            <p className="text-slate-400 max-w-lg text-base leading-relaxed font-medium">
-              Enter a research topic above to launch the autonomous pipeline. The Copilot will execute search, correlation, gap detection, and hypothesis synthesis.
-            </p>
-          </div>
-        )}
-        
-        {/* Error overlay */}
-        {error && (
-          <div className="absolute top-28 left-1/2 -translate-x-1/2 bg-red-500/20 border border-red-500/50 text-red-200 px-5 py-3 rounded-xl shadow-2xl z-50 backdrop-blur-md font-medium text-sm flex items-center gap-3">
-            <div className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            Error polling workflow: {error.message}
-          </div>
-        )}
-
-        {/* Summary Modal overlay */}
-        {showSummary && run?.summary && runId && (
-          <SummaryPanel runId={runId} summary={run.summary} onClose={() => setShowSummary(false)} />
+          !startError && <Empty title="Nothing running yet">Enter a topic above. You can watch each step as it happens.</Empty>
         )}
       </div>
-
-      {/* Right Sidebar: Copilot Logs */}
-      {isWorkflowActive && (
-        <CopilotPanel logs={run?.logs || []} />
-      )}
-    </div>
+    </Page>
   )
 }

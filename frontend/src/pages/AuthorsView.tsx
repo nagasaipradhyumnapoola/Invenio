@@ -1,41 +1,33 @@
-import React from 'react'
-import { useSessionStore } from '../store/useSessionStore'
-import { Users } from 'lucide-react'
+import { FieldTag, NeedsTopic, Page, sideOf, type Side } from '@/components/ui/kit'
+import { useSessionStore } from '@/store/useSessionStore'
 
 export function AuthorsView() {
   const { packages } = useSessionStore()
-  
-  if (!packages?.researchPackage) {
-    return <div className="p-12 text-center text-muted-foreground">Waiting for Research Agent...</div>
-  }
+  if (!packages?.researchPackage) return <NeedsTopic title="People" what="Everyone who wrote the papers behind your ideas is listed here." />
 
-  const { papers = [] } = packages.researchPackage
-  
-  // Extract unique authors
-  const authorSet = new Set<string>()
-  papers.forEach((p: any) => p.authors?.forEach((a: any) => authorSet.add(a.name || a || 'Unknown')))
-  const authors = Array.from(authorSet).sort()
+  const people = new Map<string, { papers: number; fields: Map<string, Side> }>()
+  for (const p of packages.researchPackage.papers || []) {
+    for (const a of p.authors || []) {
+      const name = typeof a === 'string' ? a : a?.name
+      if (!name) continue
+      const entry = people.get(name) || { papers: 0, fields: new Map() }
+      entry.papers += 1
+      if (p.domain_label) entry.fields.set(p.domain_label, sideOf(p.domain_side))
+      people.set(name, entry)
+    }
+  }
+  const rows = [...people].sort((x, y) => y[1].papers - x[1].papers || x[0].localeCompare(y[0]))
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8 pb-24">
-      <header>
-        <h1 className="text-3xl font-bold flex items-center gap-3">
-          <Users className="w-8 h-8 text-primary" />
-          Extracted Authors
-        </h1>
-        <p className="text-muted-foreground mt-2">Discovered {authors.length} unique authors across {papers.length} papers.</p>
-      </header>
-
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-        {authors.map((author, idx) => (
-          <div key={idx} className="p-4 border rounded-lg bg-card hover:border-primary/50 cursor-pointer transition-colors">
-            <h3 className="font-semibold text-sm">{author}</h3>
-            <p className="text-xs text-muted-foreground mt-1">
-              {papers.filter((p: any) => p.authors?.some((a: any) => (a.name || a) === author)).length} Paper(s)
-            </p>
-          </div>
+    <Page title="People" intro={`${rows.length} authors of the papers behind your ideas, most papers first.`}>
+      <ul className="grid gap-x-10 sm:grid-cols-2 lg:grid-cols-3">
+        {rows.map(([name, { papers, fields }]) => (
+          <li key={name} className="min-w-0 border-t py-4">
+            <p className="font-semibold">{name}{papers > 1 && <span className="font-normal text-muted-foreground">, {papers} papers</span>}</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">{[...fields].map(([f, side]) => <FieldTag key={f} side={side}>{f}</FieldTag>)}</div>
+          </li>
         ))}
-      </div>
-    </div>
+      </ul>
+    </Page>
   )
 }

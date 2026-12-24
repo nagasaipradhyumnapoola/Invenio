@@ -1,15 +1,17 @@
 from fastapi import APIRouter, Depends, Query, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import List, Optional
 import json
 
+from app.core.rate_limit import limit_discovery
 from app.schemas.correlation import CorrelationRequest
 from app.correlation.models import CorrelationResponse
 from app.correlation.service import CorrelationService
 from app.cross_domain.models import CrossDomainDiscoveryResult
 from app.cross_domain.orchestrator import CrossDomainOrchestrator
 from app.cross_domain.radar import InterdisciplinaryRadar, TopicRadarResult
+from app.cross_domain.rediscovery import CASES, RediscoveryCase, RediscoveryResult, get_case, run_case
 from app.services.research import ResearchService
 
 router = APIRouter()
@@ -18,12 +20,12 @@ router = APIRouter()
 class ExploreTopicRequest(BaseModel):
     topic: str = Field(..., min_length=2, description="A single research topic, e.g. 'vector embeddings'")
     max_results: int = Field(0, ge=0, le=25, description="0 = unlimited (return all strong verified possibilities found)")
-    max_year: Optional[int] = Field(None, ge=1950, le=2030, description="Optional Time-Travel cutoff year")
+    max_year: Optional[int] = Field(None, ge=1900, le=2030, description="Optional Time-Travel cutoff year")
     llm_provider: Optional[str] = Field(None, description="Optional: 'gemini' or 'openai'")
     llm_api_key: Optional[str] = Field(None, description="Optional user-supplied LLM API key")
 
 
-@router.post("/explore", response_model=TopicRadarResult)
+@router.post("/explore", response_model=TopicRadarResult, dependencies=[Depends(limit_discovery)])
 async def explore_topic(request: ExploreTopicRequest) -> TopicRadarResult:
     """
     Single-topic Interdisciplinary Discovery Radar:
@@ -46,7 +48,7 @@ async def explore_topic(request: ExploreTopicRequest) -> TopicRadarResult:
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/explore/stream")
+@router.post("/explore/stream", dependencies=[Depends(limit_discovery)])
 async def explore_topic_stream(request: ExploreTopicRequest):
     """
     Live SSE stream yielding AGY-style vertical agent chain steps in real time,
@@ -78,6 +80,26 @@ async def explore_topic_stream(request: ExploreTopicRequest):
     )
 
 
+class RediscoveryRequest(BaseModel):
+    case_id: str
+    llm_provider: Optional[str] = None
+    llm_api_key: Optional[str] = None
+
+
+@router.get("/rediscovery/cases", response_model=List[RediscoveryCase])
+async def list_rediscovery_cases() -> List[RediscoveryCase]:
+    return CASES
+
+
+@router.post("/rediscovery", response_model=RediscoveryResult, dependencies=[Depends(limit_discovery)])
+async def run_rediscovery(request: RediscoveryRequest) -> RediscoveryResult:
+    """Hide everything after the case's cutoff year and see if the agents still find the right field."""
+    case = get_case(request.case_id)
+    if case is None:
+        raise HTTPException(status_code=404, detail=f"Unknown rediscovery case: {request.case_id}")
+    return await run_case(case, request.llm_provider, request.llm_api_key)
+
+
 class CrossDomainRequest(BaseModel):
     query: str = Field(..., min_length=2, description="Domain A or combined query like 'neurology + machine learning'")
     domain_b: Optional[str] = Field(None, description="Optional distant Domain B to correlate with")
@@ -96,7 +118,7 @@ def get_research_service() -> ResearchService:
     return ResearchService()
 
 
-@router.post("/cross-domain", response_model=CrossDomainDiscoveryResult)
+@router.post("/cross-domain", response_model=CrossDomainDiscoveryResult, dependencies=[Depends(limit_discovery)])
 async def discover_cross_domain(request: CrossDomainRequest) -> CrossDomainDiscoveryResult:
     """
     Runs the full 6-agent cross-domain discovery pipeline:
@@ -119,7 +141,7 @@ async def discover_cross_domain(request: CrossDomainRequest) -> CrossDomainDisco
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.get("/graph", response_model=CorrelationResponse)
+@router.get("/graph", response_model=CorrelationResponse, dependencies=[Depends(limit_discovery)])
 async def get_correlation_graph(
     query: str = Query(..., description="The research query to analyze"),
     limit: int = Query(30, ge=5, le=100),

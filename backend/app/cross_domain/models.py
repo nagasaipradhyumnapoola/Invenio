@@ -10,7 +10,7 @@ from app.research.models import Paper
 class DomainSignature(BaseModel):
     domain: str
     paper_count: int = 0
-    total_available_count: int = 0
+    total_available_count: Optional[int] = None
     top_concepts: List[str] = Field(default_factory=list)
     top_keywords: List[str] = Field(default_factory=list)
     top_fields: List[str] = Field(default_factory=list)
@@ -90,10 +90,10 @@ class CrossDomainOpportunity(BaseModel):
     shared_mechanisms: List[str] = Field(default_factory=list)
     domain_distance: float
     analogy_score: float
-    white_space_novelty: float
+    white_space_novelty: Optional[float] = None
     opportunity_score: float
-    existing_intersection_count: int
-    maturity_stage: Literal["white-space", "emerging", "active", "saturated"]
+    existing_intersection_count: Optional[int] = None
+    maturity_stage: Literal["white-space", "emerging", "active", "saturated", "unverified"]
     research_question: str
     hypothesis: str
     experimental_protocol: str
@@ -143,6 +143,7 @@ class RosettaRow(BaseModel):
     concept_b: str
     analogy_mapping: str
     where_it_breaks: str
+    paper_ids: List[str] = Field(default_factory=list)
 
 
 class SkepticVerdict(BaseModel):
@@ -174,16 +175,16 @@ class CrossDomainDiscoveryResult(BaseModel):
     papers_a: List[Paper] = Field(default_factory=list)
     papers_b: List[Paper] = Field(default_factory=list)
     intersection_papers: List[Paper] = Field(default_factory=list)
-    intersection_count: int = 0
+    intersection_count: Optional[int] = None
     intersection_trend: List[YearTrendPoint] = Field(default_factory=list)
     shared_citations: List[SharedCitation] = Field(default_factory=list)
     domain_a_signature: DomainSignature
     domain_b_signature: DomainSignature
     domain_distance: float
     analogy_score: float
-    white_space_novelty: float
+    white_space_novelty: Optional[float] = None
     opportunity_score: float
-    maturity_stage: Literal["white-space", "emerging", "active", "saturated"]
+    maturity_stage: Literal["white-space", "emerging", "active", "saturated", "unverified"]
     mechanism_matches: List[MechanismMatch] = Field(default_factory=list)
     rosetta_stone: List[RosettaRow] = Field(default_factory=list)
     skeptic_verdict: Optional[SkepticVerdict] = None

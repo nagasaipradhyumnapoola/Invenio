@@ -1,319 +1,156 @@
-/**
- * Landing — Public-Facing Entry Page
- *
- * Phase 1: Professional development shell.
- *
- * Purpose:
- * - Entry point for unauthenticated users
- * - Communicates Invenio's mission and value proposition
- * - Directs users to the application (once auth is implemented in Phase 3)
- *
- * Future:
- * - Real authentication flow (Supabase Auth in Phase 3)
- * - Pricing tiers
- * - Feature demos and screenshots
- * - Blog / research announcements
- * - SEO optimization
- */
+import type { ReactNode } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { AgentRow } from '@/components/discovery/AgentStage'
+import { Eclipse } from '@/components/discovery/Eclipse'
+import { TopicForm } from '@/components/discovery/TopicForm'
+import { FlickeringGrid } from '@/components/ui/flickering-grid'
+import { Highlighter } from '@/components/ui/highlighter'
+import { EclipseMark, OutLink } from '@/components/ui/kit'
+import { MagicCard } from '@/components/ui/magic-card'
+import { Marquee } from '@/components/ui/marquee'
+import { OrbitingCircles } from '@/components/ui/orbiting-circles'
+import { Particles } from '@/components/ui/particles'
+import { TextAnimate } from '@/components/ui/text-animate'
+import recorded from '@/data/recordedTest.json'
 
-import { motion } from 'framer-motion'
-import { Link } from 'react-router-dom'
-import {
-  Brain,
-  FlaskConical,
-  Network,
-  Database,
-  GitBranch,
-  Cpu,
-  ArrowRight,
-  Sparkles,
-  BookOpenCheck,
-  Atom,
-} from 'lucide-react'
-import { cn } from '@/lib/utils'
-import { APP_NAME, APP_TAGLINE } from '@/constants'
+const INNER_ORBIT = ['Neuroscience', 'Immunology', 'Epidemiology', 'Linguistics']
+const OUTER_ORBIT = ['Oceanography', 'Ant colonies', 'Music theory', 'Seismology', 'Archaeology', 'Astrophysics']
+const FIELDS = [
+  'evolutionary biology', 'fluid dynamics', 'mycology', 'behavioral economics', 'plasma physics', 'structural architecture', 'psycholinguistics',
+  'coral reefs', 'cryptography', 'climate dynamics', 'polymer science', 'sleep neurobiology', 'information theory', 'power grids',
+]
 
-/* ─── Animation Variants ───────────────────────── */
-const fadeUp = {
-  hidden: { opacity: 0, y: 24 },
-  show: { opacity: 1, y: 0, transition: { duration: 0.5 } },
-}
+const gutter = 'px-5 sm:px-10 lg:px-16'
 
-const stagger = {
-  hidden: {},
-  show: { transition: { staggerChildren: 0.1, delayChildren: 0.2 } },
-}
+const Pill = ({ children }: { children: ReactNode }) => (
+  <span className="whitespace-nowrap rounded-full border bg-card px-3.5 py-1.5 text-sm text-muted-foreground">{children}</span>
+)
 
-/* ─── Feature Item ─────────────────────────────── */
-interface FeatureItemProps {
-  icon: React.ElementType
-  title: string
-  description: string
-}
-
-function FeatureItem({ icon: Icon, title, description }: FeatureItemProps) {
-  return (
-    <motion.div
-      variants={fadeUp}
-      className={cn(
-        'group p-6 rounded-2xl border border-border bg-card',
-        'hover:border-primary/30 hover:bg-card/80 transition-all duration-300'
-      )}
-    >
-      <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center mb-4 group-hover:bg-primary/20 transition-colors">
-        <Icon className="w-5 h-5 text-primary" />
-      </div>
-      <h3 className="text-sm font-semibold text-foreground mb-2">{title}</h3>
-      <p className="text-sm text-muted-foreground leading-relaxed">{description}</p>
-    </motion.div>
-  )
-}
-
-/* ─── Connection Type ──────────────────────────── */
-function ConnectionBadge({ label }: { label: string }) {
-  return (
-    <span className={cn(
-      'inline-flex items-center px-3 py-1 rounded-full text-xs font-medium',
-      'bg-muted/60 text-muted-foreground border border-border',
-      'hover:border-primary/30 hover:text-foreground transition-all duration-200'
-    )}>
-      {label}
-    </span>
-  )
-}
-
-/* ─── Landing Page ─────────────────────────────── */
 export function Landing() {
+  const navigate = useNavigate()
+  const start = (topic: string, year: number | null) => {
+    const params = new URLSearchParams({ topic })
+    if (year) params.set('year', String(year))
+    navigate(`/dashboard?${params}`)
+  }
+
+  const first = recorded.results[0]
+  const passed = recorded.results.filter((r) => r.passed).length
+  const missed = recorded.results.find((r) => !r.passed)
+
   return (
-    <div className="min-h-screen bg-background overflow-x-hidden">
-
-      {/* ── Top Navigation ─────────────────────────── */}
-      <nav className="fixed top-0 left-0 right-0 z-50 flex items-center justify-between px-6 md:px-12 py-4 border-b border-border glass">
-        <div className="flex items-center gap-2.5">
-          <div className="w-7 h-7 rounded-lg bg-primary flex items-center justify-center">
-            <Brain className="w-4 h-4 text-white" />
-          </div>
-          <span className="font-semibold text-sm text-foreground">{APP_NAME}</span>
-        </div>
-        <div className="flex items-center gap-3">
-          <Link
-            to="/dashboard"
-            id="landing-enter-app"
-            className={cn(
-              'flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-medium',
-              'bg-primary text-primary-foreground',
-              'hover:bg-[hsl(var(--primary-hover))] transition-colors duration-150'
-            )}
-          >
-            Enter App
-            <ArrowRight className="w-3.5 h-3.5" />
+    <div className="min-h-screen overflow-x-clip">
+      <div className="relative">
+        <Particles className="absolute inset-0" quantity={90} ease={70} staticity={60} color="#b8b8b8" />
+        <nav className={`relative flex items-center justify-between py-5 ${gutter}`} aria-label="Main">
+          <Link to="/" className="flex items-center gap-2.5 font-display text-2xl font-medium">
+            <EclipseMark className="h-7" /> Invenio
           </Link>
-        </div>
-      </nav>
-
-      {/* ── Hero Section ───────────────────────────── */}
-      <section className="relative flex flex-col items-center justify-center text-center pt-32 pb-20 px-6 md:px-12 overflow-hidden">
-
-        {/* Background dot grid */}
-        <div className="absolute inset-0 bg-dot-pattern opacity-30 pointer-events-none" />
-
-        {/* Gradient orbs */}
-        <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[600px] rounded-full bg-primary/5 blur-3xl pointer-events-none" />
-        <div className="absolute top-1/3 left-1/4 w-[300px] h-[300px] rounded-full bg-[hsl(199,89%,48%)]/5 blur-3xl pointer-events-none" />
-
-        <motion.div
-          variants={stagger}
-          initial="hidden"
-          animate="show"
-          className="relative z-10 max-w-4xl mx-auto space-y-8"
-        >
-          {/* Badge */}
-          <motion.div variants={fadeUp} className="flex justify-center">
-            <span className={cn(
-              'inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium',
-              'border border-primary/30 bg-primary/10 text-primary'
-            )}>
-              <Sparkles className="w-3 h-3" />
-              Phase 1 — Architecture Foundation
-            </span>
-          </motion.div>
-
-          {/* Headline */}
-          <motion.div variants={fadeUp} className="space-y-4">
-            <h1 className="text-4xl md:text-6xl font-bold tracking-tight leading-tight">
-              <span className="text-foreground">The Research</span>
-              <br />
-              <span className="text-gradient">{APP_TAGLINE}</span>
-            </h1>
-            <p className="text-lg md:text-xl text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-              Invenio connects scientific papers, datasets, repositories, patents, and natural
-              phenomena to uncover research opportunities that traditional search cannot.
-            </p>
-          </motion.div>
-
-          {/* CTA */}
-          <motion.div variants={fadeUp} className="flex items-center justify-center gap-4">
-            <Link
-              to="/workflow?demo=true"
-              id="landing-cta-demo"
-              className={cn(
-                'flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-semibold',
-                'bg-primary text-primary-foreground',
-                'hover:bg-[hsl(var(--primary-hover))] transition-all duration-200',
-                'shadow-[0_0_20px_rgba(var(--primary),0.5)] hover:shadow-[0_0_30px_rgba(var(--primary),0.8)]'
-              )}
-            >
-              <Sparkles className="w-4 h-4" />
-              Run Demo Pipeline
-            </Link>
-            <Link
-              to="/dashboard"
-              id="landing-cta-primary"
-              className={cn(
-                'flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-medium',
-                'border border-border text-muted-foreground',
-                'hover:border-primary/30 hover:text-foreground transition-all duration-200'
-              )}
-            >
-              Open Dashboard
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-            <a
-              href="https://github.com"
-              id="landing-cta-github"
-              className={cn(
-                'flex items-center gap-2 px-6 py-3 rounded-xl text-sm font-medium',
-                'border border-border text-muted-foreground',
-                'hover:border-primary/30 hover:text-foreground transition-all duration-200'
-              )}
-            >
-              <GitBranch className="w-4 h-4" />
-              View on GitHub
-            </a>
-          </motion.div>
-
-          {/* Connection types */}
-          <motion.div variants={fadeUp} className="space-y-3">
-            <p className="text-xs text-muted-foreground">Connecting across</p>
-            <div className="flex flex-wrap justify-center gap-2">
-              {[
-                'Scientific Papers', 'Datasets', 'Repositories', 'Patents',
-                'Biological Phenomena', 'Mathematical Concepts', 'Algorithms', 'Engineering Techniques',
-              ].map((label) => (
-                <ConnectionBadge key={label} label={label} />
-              ))}
-            </div>
-          </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ── Features Grid ──────────────────────────── */}
-      <section className="px-6 md:px-12 py-20 max-w-6xl mx-auto">
-        <motion.div
-          variants={stagger}
-          initial="hidden"
-          whileInView="show"
-          viewport={{ once: true, margin: '-100px' }}
-          className="space-y-10"
-        >
-          <motion.div variants={fadeUp} className="text-center space-y-2">
-            <h2 className="text-2xl font-bold text-foreground">Built for Discovery</h2>
-            <p className="text-muted-foreground max-w-xl mx-auto">
-              Every module is designed to surface connections that humans miss and systems can't see.
-            </p>
-          </motion.div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <FeatureItem
-              icon={FlaskConical}
-              title="Research Intelligence"
-              description="Semantic search across OpenAlex, Semantic Scholar, ArXiv, and PubMed. AI-assisted query expansion."
-            />
-            <FeatureItem
-              icon={Network}
-              title="Knowledge Graph"
-              description="Neo4j-powered relationship graph connecting all entities across domains. Discover hidden links."
-            />
-            <FeatureItem
-              icon={Database}
-              title="Dataset Discovery"
-              description="Index and browse datasets from Kaggle, HuggingFace, Zenodo, and 20+ sources."
-            />
-            <FeatureItem
-              icon={GitBranch}
-              title="Repository Linking"
-              description="Connect code implementations directly to the papers and datasets they implement or use."
-            />
-            <FeatureItem
-              icon={BookOpenCheck}
-              title="Evidence Chains"
-              description="Structured, scored evidence chains extracted by AI from research entities."
-            />
-            <FeatureItem
-              icon={Cpu}
-              title="Nitro Orchestration"
-              description="9 specialized AI agents working in concert via MCP. Planner coordinates, agents execute."
-            />
+          <div className="flex items-center gap-6 font-medium">
+            <Link to="/time-test" className="hidden text-muted-foreground hover:text-foreground sm:block">The 1955 test</Link>
+            <Link to="/dashboard" className="btn btn-plain">Open the app</Link>
           </div>
-        </motion.div>
-      </section>
+        </nav>
 
-      {/* ── Architecture Preview ────────────────────── */}
-      <section className="px-6 md:px-12 py-16 max-w-4xl mx-auto">
-        <motion.div
-          variants={stagger}
-          initial="hidden"
-          whileInView="show"
-          viewport={{ once: true, margin: '-80px' }}
-          className="space-y-6"
-        >
-          <motion.div variants={fadeUp} className="text-center space-y-2">
-            <h2 className="text-2xl font-bold text-foreground">Architecture First</h2>
-            <p className="text-muted-foreground max-w-xl mx-auto">
-              Invenio is built for teams. Every module is independently deployable and independently testable.
+        <section className={`relative grid items-center gap-x-14 gap-y-10 pb-20 pt-6 lg:grid-cols-2 lg:pb-28 lg:pt-12 ${gutter}`}>
+          <div className="min-w-0">
+            <TextAnimate as="h1" animation="blurInUp" by="word" once className="text-[clamp(2.5rem,5vw,4.6rem)] leading-[1.05]">
+              Someone in another field already solved your problem
+            </TextAnimate>
+            <p className="mt-6 max-w-xl text-lg text-muted-foreground">
+              Enter one research topic. Five agents search the other sciences for the same problem, and show you the new field that could grow
+              where the two overlap.
             </p>
-          </motion.div>
+            <div className="mt-9"><TopicForm initialTopic="machine learning" initialYear={1955} onSubmit={start} /></div>
+          </div>
+          <Eclipse topic="Machine learning" topicNote="in 1955" field="Neuroscience" result="Neural networks" />
+        </section>
+      </div>
 
-          <motion.div
-            variants={fadeUp}
-            className="p-6 rounded-2xl border border-border bg-card font-mono text-xs text-muted-foreground space-y-1 overflow-x-auto"
-          >
-            {[
-              'invenio/',
-              '  frontend/     ← React + Vite + TypeScript + Tailwind + shadcn',
-              '  backend/      ← FastAPI + Pydantic + SQLAlchemy',
-              '  nitro/        ← NitroStack MCP agent workspace',
-              '  shared/       ← Cross-workspace types and constants',
-              '  docs/         ← Architecture, phases, standards',
-              '  scripts/      ← Dev environment bootstrap',
-              '  tests/        ← Pytest + Vitest integration suites',
-              '  .github/      ← CI/CD workflows',
-            ].map((line) => (
-              <div key={line}>
-                <span className={line.startsWith('  ') ? 'text-foreground/60' : 'text-foreground font-semibold'}>
-                  {line}
+      <main>
+        <section className={`ember-edge bg-card py-20 lg:py-28 ${gutter}`}>
+          <div className="mx-auto grid max-w-[84rem] gap-14 lg:grid-cols-[1.1fr_1fr]">
+            <div>
+              <h2 className="text-4xl sm:text-5xl">We hid everything after 1955 and asked about machine learning</h2>
+              <p className="mt-6 text-xl leading-relaxed text-muted-foreground">
+                It ranked{' '}
+                <span className="text-foreground">
+                  <Highlighter action="underline" color="#d9824f" strokeWidth={2} isView iterations={1}>neuroscience first</Highlighter>
                 </span>
-              </div>
-            ))}
-          </motion.div>
-        </motion.div>
-      </section>
-
-      {/* ── Footer ─────────────────────────────────── */}
-      <footer className="border-t border-border px-6 md:px-12 py-8">
-        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
-            <div className="w-5 h-5 rounded bg-primary flex items-center justify-center">
-              <Atom className="w-3 h-3 text-white" />
+                , three years before the perceptron started the field of neural networks. It got there from papers like these, all real and all printed by 1955.
+              </p>
+              <p className="mt-6 text-lg text-muted-foreground">
+                We tried {recorded.results.length} such moments and it found {passed}.{' '}
+                {missed && <>It missed {missed.case.breakthrough.toLowerCase()}. </>}
+                <Link to="/time-test" className="link">See every result, and why to read them with care</Link>
+              </p>
             </div>
-            <span className="text-sm text-muted-foreground">
-              {APP_NAME} — {APP_TAGLINE}
-            </span>
+            <MagicCard className="self-center rounded-3xl" gradientSize={320} gradientColor="#262626" gradientFrom="#e0925c" gradientTo="#b9483a">
+              <ul className="px-6 py-2">
+                {first.evidence.map((p) => (
+                  <li key={p.url} className="grid grid-cols-[4rem_1fr] items-baseline gap-4 border-t py-5 first:border-t-0">
+                    <span className="font-display text-xl font-medium tabular-nums text-muted-foreground">{p.year}</span>
+                    <OutLink href={p.url}>{p.title}</OutLink>
+                  </li>
+                ))}
+              </ul>
+            </MagicCard>
           </div>
-          <div className="text-xs text-muted-foreground">
-            Phase 1 — Architecture Foundation — v0.1.0
+        </section>
+
+        <section className={`py-20 lg:py-28 ${gutter}`}>
+          <div className="mx-auto max-w-[84rem]">
+            <h2 className="max-w-3xl text-4xl sm:text-5xl">Five agents, and the last one tries to prove the others wrong</h2>
+            <div className="mt-14"><AgentRow /></div>
           </div>
-        </div>
+        </section>
+
+        <section className={`mx-auto grid max-w-[90rem] items-center gap-10 pb-20 lg:grid-cols-2 lg:pb-28 ${gutter}`}>
+          <div className="relative mx-auto h-[36rem] w-full max-w-[40rem] max-sm:h-[21rem]" aria-hidden="true">
+            <div className="absolute inset-0 grid place-items-center max-sm:scale-[0.56]">
+              <div className="grid size-28 place-items-center rounded-full bg-own text-center font-display text-lg font-medium leading-tight text-own-foreground shadow-[0_0_60px_hsl(var(--ember-red)/0.3)]">
+                Your topic
+              </div>
+              <OrbitingCircles radius={118} duration={50} iconSize={110}>{INNER_ORBIT.map((f) => <Pill key={f}>{f}</Pill>)}</OrbitingCircles>
+              <OrbitingCircles radius={248} duration={80} iconSize={110} reverse>{OUTER_ORBIT.map((f) => <Pill key={f}>{f}</Pill>)}</OrbitingCircles>
+            </div>
+          </div>
+          <div>
+            <h2 className="text-4xl sm:text-5xl">It reads the shelves you never walk past</h2>
+            <p className="mt-5 max-w-xl text-lg text-muted-foreground">
+              Your field cites itself. The agents start from the problem instead of the keywords, so an ant trail and a delivery route can turn out
+              to be the same question.
+            </p>
+          </div>
+        </section>
+
+        <section className="border-y py-8 [mask-image:linear-gradient(90deg,transparent,#000_15%,#000_85%,transparent)]" aria-label="More fields it searches">
+          <Marquee pauseOnHover className="font-display text-3xl font-medium text-muted-foreground [--duration:70s] [--gap:3.5rem] sm:text-4xl" repeat={3}>
+            {FIELDS.map((f) => <span key={f}>{f}</span>)}
+          </Marquee>
+        </section>
+
+        <section className={`relative overflow-hidden py-24 lg:py-32 ${gutter}`}>
+          <FlickeringGrid
+            className="absolute inset-0 [mask-image:radial-gradient(60%_90%_at_80%_100%,#000,transparent)]"
+            squareSize={3} gridGap={7} color="#d9824f" maxOpacity={0.28} flickerChance={0.12}
+          />
+          <div className="relative mx-auto flex max-w-[84rem] flex-wrap items-end justify-between gap-8">
+            <div className="max-w-2xl">
+              <h2 className="text-4xl sm:text-5xl">Every idea arrives with a way to kill it</h2>
+              <p className="mt-5 text-lg text-muted-foreground">
+                You get the papers it rests on, the first experiment to run, and the result that would prove it wrong. Fields that were rejected
+                are listed with the reason. It works without an AI key; adding one turns suggestions into written predictions.
+              </p>
+            </div>
+            <Link to="/dashboard" className="btn btn-primary min-h-14 px-8 text-lg">Explore a topic</Link>
+          </div>
+        </section>
+      </main>
+
+      <footer className={`flex flex-wrap items-center justify-between gap-4 border-t py-8 text-[15px] text-muted-foreground ${gutter}`}>
+        <span>Papers come from OpenAlex, Europe PMC, Crossref and arXiv.</span>
+        <Link to="/settings" className="link">Settings</Link>
       </footer>
     </div>
   )

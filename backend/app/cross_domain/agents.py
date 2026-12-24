@@ -101,6 +101,11 @@ def _best_excerpt(text: str, terms: List[str], fallback_len: int = 220) -> str:
     return best_s[:280].strip()
 
 
+def format_joint_count(count: Optional[int]) -> str:
+    """Describe how many papers join two fields, admitting when the count is unknown."""
+    return "joint paper count unverified" if count is None else f"{count:,} joint papers"
+
+
 def _domain_stop_words(domain_a: str, domain_b: str) -> set[str]:
     words = set()
     for d in (domain_a, domain_b):
@@ -109,7 +114,14 @@ def _domain_stop_words(domain_a: str, domain_b: str) -> set[str]:
     return words
 
 
-def _compute_white_space_novelty(intersection_count: int) -> Tuple[float, str]:
+# Used in score formulas when novelty is unknown: neither rewards nor punishes.
+NEUTRAL_NOVELTY = 0.5
+
+
+def _compute_white_space_novelty(intersection_count: Optional[int]) -> Tuple[Optional[float], str]:
+    """Return (novelty, maturity stage); (None, "unverified") when the count is unknown."""
+    if intersection_count is None:
+        return None, "unverified"
     if intersection_count <= 0:
         return 1.0, "white-space"
     novelty = max(0.05, min(1.0, 1.0 - (math.log10(intersection_count + 1) / 6.2)))
@@ -146,7 +158,8 @@ async def _openalex_get(params: Dict[str, Any], retries: int = 1) -> Optional[Di
     return None
 
 
-async def fetch_openalex_count(query: str, max_year: Optional[int] = None) -> int:
+async def fetch_openalex_count(query: str, max_year: Optional[int] = None) -> Optional[int]:
+    """Return the number of matching OpenAlex works, or None if OpenAlex did not answer."""
     key = f"{query.lower().strip()}|y={max_year or 'all'}"
     cached = _COUNT_CACHE.get(key)
     if cached is not None:
@@ -163,7 +176,7 @@ async def fetch_openalex_count(query: str, max_year: Optional[int] = None) -> in
         count = int(data.get("meta", {}).get("count", 0))
         _COUNT_CACHE.set(key, count)
         return count
-    return 0
+    return None
 
 
 async def fetch_intersection_trend(query: str, max_year: Optional[int] = None) -> List[YearTrendPoint]:
@@ -275,7 +288,7 @@ async def find_shared_citations(
     return out
 
 
-def build_domain_signature(domain: str, papers: List[Paper], total_count: int = 0) -> DomainSignature:
+def build_domain_signature(domain: str, papers: List[Paper], total_count: Optional[int] = None) -> DomainSignature:
     concept_counter: Counter[str] = Counter()
     field_counter: Counter[str] = Counter()
     mech_totals: Dict[str, float] = {m: 0.0 for m in MECHANISMS}
@@ -408,16 +421,17 @@ class DomainScoutAgent:
                     if any(t in title_low for t in a_tokens if len(t) > 4):
                         continue
                     seen_fields.add(field_name.lower())
+                    subfield = (pt.get("subfield") or {}).get("display_name") or field_name
                     found.append(
                         SwansonBridge(
                             b_term=b_term,
-                            target_field=field_name,
+                            target_field=subfield,
                             target_paper_title=title,
                             target_paper_url=item.get("doi") or item.get("id") or "",
                             target_paper_year=item.get("publication_year"),
                             rationale=(
                                 f"Swanson ABC pivot: '{domain_a}' uses '{b_term}', which independently "
-                                f"anchors '{field_name}' (outside Domain A's primary field)."
+                                f"anchors '{subfield}' (outside Domain A's primary field)."
                             ),
                         )
                     )
@@ -508,11 +522,11 @@ class DomainScoutAgent:
         swanson_bridges = all_results[-1] if isinstance(all_results[-1], list) else []
 
         for cand, cnt in zip(top_candidates, counts):
-            real_cnt = cnt if isinstance(cnt, int) else 0
+            real_cnt = cnt if isinstance(cnt, int) else None
             cand.existing_intersection_count = real_cnt
             novelty, _ = _compute_white_space_novelty(real_cnt)
             cand.discovery_score = round(
-                0.40 * cand.analogy_preview + 0.30 * cand.distance_estimate + 0.30 * novelty,
+                0.40 * cand.analogy_preview + 0.30 * cand.distance_estimate + 0.30 * (NEUTRAL_NOVELTY if novelty is None else novelty),
                 4,
             )
 
@@ -586,7 +600,7 @@ class MultiDomainResearchAgent:
         intersection_limit: int = 10,
         pre_fetched_a: Optional[List[Paper]] = None,
         max_year: Optional[int] = None,
-    ) -> Tuple[List[Paper], List[Paper], List[Paper], int, int, int, List[YearTrendPoint]]:
+    ) -> Tuple[List[Paper], List[Paper], List[Paper], Optional[int], Optional[int], Optional[int], List[YearTrendPoint]]:
         tasks = [
             self._identity(pre_fetched_a)
             if pre_fetched_a is not None
@@ -603,9 +617,9 @@ class MultiDomainResearchAgent:
         papers_a = results[0] if isinstance(results[0], list) else []
         papers_b = results[1] if isinstance(results[1], list) else []
         inter_papers = results[2] if isinstance(results[2], list) else []
-        count_a = results[3] if isinstance(results[3], int) else len(papers_a)
-        count_b = results[4] if isinstance(results[4], int) else len(papers_b)
-        count_inter = results[5] if isinstance(results[5], int) else len(inter_papers)
+        count_a = results[3] if isinstance(results[3], int) else None
+        count_b = results[4] if isinstance(results[4], int) else None
+        count_inter = results[5] if isinstance(results[5], int) else None
         trend = results[6] if isinstance(results[6], list) else []
 
         ids_a = {p.id for p in papers_a}
@@ -631,9 +645,9 @@ class AnalogyCorrelationAgent:
         domain_b: str,
         papers_a: List[Paper],
         papers_b: List[Paper],
-        count_a: int,
-        count_b: int,
-        count_inter: int,
+        count_a: Optional[int],
+        count_b: Optional[int],
+        count_inter: Optional[int],
         shared_citations_count: int = 0,
     ) -> Dict[str, Any]:
         sig_a = build_domain_signature(domain_a, papers_a, count_a)
@@ -766,7 +780,8 @@ class AnalogyCorrelationAgent:
 
         white_space, maturity = _compute_white_space_novelty(count_inter)
         synergy = math.sqrt(max(0.0, domain_distance * analogy_score))
-        opportunity_score = round(min(1.0, 0.60 * synergy + 0.40 * white_space * (0.4 + 0.6 * analogy_score)), 4)
+        novelty_for_score = NEUTRAL_NOVELTY if white_space is None else white_space
+        opportunity_score = round(min(1.0, 0.60 * synergy + 0.40 * novelty_for_score * (0.4 + 0.6 * analogy_score)), 4)
 
         clusters = self._build_named_clusters(domain_a, papers_a, "A") + self._build_named_clusters(domain_b, papers_b, "B")
         graph_nodes, graph_edges = self._build_graph(
@@ -872,7 +887,7 @@ class AnalogyCorrelationAgent:
         domain_a: str,
         domain_b: str,
         mechanism_matches: List[MechanismMatch],
-        count_inter: int,
+        count_inter: Optional[int],
         maturity: str,
         domain_distance: float,
         analogy_score: float,
@@ -886,8 +901,8 @@ class AnalogyCorrelationAgent:
                     title=f"Cross-Domain Mechanism Gap: {top.label}",
                     description=(
                         f"'{domain_a}' and '{domain_b}' are distant fields (distance {domain_distance:.0%}) "
-                        f"that both rely on '{top.label}' (analogy {analogy_score:.0%}), yet OpenAlex indexes "
-                        f"{count_inter:,} joint papers ({maturity})."
+                        f"that both rely on '{top.label}' (analogy {analogy_score:.0%}). "
+                        f"OpenAlex index: {format_joint_count(count_inter)} ({maturity})."
                     ),
                     reason=f"Shared structural primitive expressed differently across fields ({', '.join(top.matched_terms_a[:3])} vs. {', '.join(top.matched_terms_b[:3])}).",
                     confidence=round(min(0.95, 0.45 + 0.5 * top.bridge_strength), 2),
@@ -1071,10 +1086,10 @@ class HypothesisSynthesisAgent:
         domain_b: str,
         domain_distance: float,
         analogy_score: float,
-        white_space_novelty: float,
+        white_space_novelty: Optional[float],
         opportunity_score: float,
         maturity_stage: str,
-        intersection_count: int,
+        intersection_count: Optional[int],
         mechanism_matches: List[MechanismMatch],
         bridges: List[CrossDomainBridge],
         lim_method_pairs: List[LimitationMethodPair],
@@ -1082,6 +1097,8 @@ class HypothesisSynthesisAgent:
     ) -> List[CrossDomainOpportunity]:
         opportunities: List[CrossDomainOpportunity] = []
         inter_ids = [p.id for p in intersection_papers[:5]]
+        joint_count = format_joint_count(intersection_count)
+        novelty_for_score = NEUTRAL_NOVELTY if white_space_novelty is None else white_space_novelty
 
         for pair in lim_method_pairs[:3]:
             opportunities.append(
@@ -1116,7 +1133,7 @@ class HypothesisSynthesisAgent:
             related_bridges = [b for b in bridges if m.label in b.shared_mechanisms][:2]
             supp_a = list(dict.fromkeys([b.source_paper_id for b in related_bridges] + m.paper_a_ids[:2]))[:4]
             supp_b = list(dict.fromkeys([b.target_paper_id for b in related_bridges] + m.paper_b_ids[:2]))[:4]
-            local_opp = round(min(0.99, 0.45 * math.sqrt(domain_distance * m.bridge_strength) + 0.35 * white_space_novelty + 0.20 * analogy_score), 4)
+            local_opp = round(min(0.99, 0.45 * math.sqrt(domain_distance * m.bridge_strength) + 0.35 * novelty_for_score + 0.20 * analogy_score), 4)
             opportunities.append(
                 CrossDomainOpportunity(
                     id=f"opp_mech_{m.mechanism_id}",
@@ -1124,7 +1141,7 @@ class HypothesisSynthesisAgent:
                     domain_a=domain_a,
                     domain_b=domain_b,
                     summary=m.description,
-                    reasoning=f"Strong shared usage of '{m.label}' across distant fields (distance {domain_distance:.0%}, bridge strength {m.bridge_strength:.0%}, OpenAlex intersection: {intersection_count:,} — {maturity_stage}).",
+                    reasoning=f"Strong shared usage of '{m.label}' across distant fields (distance {domain_distance:.0%}, bridge strength {m.bridge_strength:.0%}, OpenAlex intersection: {joint_count} — {maturity_stage}).",
                     shared_mechanisms=[m.label],
                     domain_distance=domain_distance,
                     analogy_score=m.bridge_strength,
@@ -1134,7 +1151,7 @@ class HypothesisSynthesisAgent:
                     maturity_stage=maturity_stage,
                     research_question=f"What unified mathematical or algorithmic framework explains both {', '.join(m.matched_terms_a[:2]) or domain_a} in {domain_a} and {', '.join(m.matched_terms_b[:2]) or domain_b} in {domain_b}?",
                     hypothesis=f"Because both {domain_a} and {domain_b} optimize or constrain '{m.label}', cross-pollinating design principles between them can unlock a novel paradigm analogous to biological synapses inspiring artificial neural networks.",
-                    experimental_protocol=f"1. Construct a Rosetta Stone glossary mapping {', '.join(m.matched_terms_a[:3]) or 'core variables'} to {', '.join(m.matched_terms_b[:3]) or 'analogous variables'}. 2. Test whether theoretical bounds or empirical gains transfer across canonical datasets. 3. Compare novelty against {intersection_count:,} indexed A∩B papers.",
+                    experimental_protocol=f"1. Construct a Rosetta Stone glossary mapping {', '.join(m.matched_terms_a[:3]) or 'core variables'} to {', '.join(m.matched_terms_b[:3]) or 'analogous variables'}. 2. Test whether theoretical bounds or empirical gains transfer across canonical datasets. 3. Compare novelty against existing A∩B work ({joint_count}).",
                     potential_applications=[f"Unified {m.label.lower()} theory", "Cross-domain inspired algorithm or tool", "High-novelty grant direction"],
                     supporting_papers_a=supp_a,
                     supporting_papers_b=supp_b,
@@ -1151,7 +1168,7 @@ class HypothesisSynthesisAgent:
                     domain_a=domain_a,
                     domain_b=domain_b,
                     summary=f"Limited overlapping mechanism terminology detected across {domain_a} and {domain_b}.",
-                    reasoning=f"Distance is {domain_distance:.0%} with {intersection_count:,} existing joint papers ({maturity_stage}).",
+                    reasoning=f"Distance is {domain_distance:.0%}; OpenAlex index: {joint_count} ({maturity_stage}).",
                     shared_mechanisms=[],
                     domain_distance=domain_distance,
                     analogy_score=analogy_score,

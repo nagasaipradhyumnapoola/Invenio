@@ -1,147 +1,83 @@
-import React, { useState } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Settings as SettingsIcon, Key, Clock, Trash2, CheckCircle2, Sparkles } from 'lucide-react'
-import { useSessionStore } from '../store/useSessionStore'
+import { THIS_YEAR } from '@/components/discovery/TopicForm'
+import { capitalise } from '@/components/discovery/types'
+import { Page } from '@/components/ui/kit'
+import { useSessionStore } from '@/store/useSessionStore'
 
 export function Settings() {
   const navigate = useNavigate()
-  const { llmProvider, llmApiKey, maxYear, savedSessions, updateSettings, clearHistory, loadSession } =
-    useSessionStore()
-
-  const [provider, setProvider] = useState<'none' | 'gemini' | 'openai'>(llmProvider)
+  const { llmProvider, llmApiKey, maxYear, savedSessions, updateSettings, clearHistory, loadSession } = useSessionStore()
+  const [provider, setProvider] = useState(llmProvider)
   const [apiKey, setApiKey] = useState(llmApiKey)
-  const [yearCutoff, setYearCutoff] = useState<string>(maxYear ? String(maxYear) : '')
-  const [savedNotice, setSavedNotice] = useState(false)
-
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault()
-    updateSettings({
-      llmProvider: provider,
-      llmApiKey: apiKey.trim(),
-      defaultMaxYear: yearCutoff ? Number(yearCutoff) : null,
-    })
-    setSavedNotice(true)
-    setTimeout(() => setSavedNotice(false), 2500)
-  }
+  const [year, setYear] = useState(maxYear ? String(maxYear) : '')
+  const [saved, setSaved] = useState(false)
 
   return (
-    <div className="max-w-4xl mx-auto space-y-10 pb-24">
-      <header>
-        <h1 className="text-3xl font-bold flex items-center gap-3">
-          <SettingsIcon className="w-8 h-8 text-primary" />
-          Settings &amp; Discovery History
-        </h1>
-        <p className="text-muted-foreground mt-2">
-          Invenio runs 100% deterministically without an API key. Optionally connect Gemini or OpenAI for richer Rosetta Stone mappings and Skeptic critiques (stored only in your browser).
-        </p>
-      </header>
-
-      <form onSubmit={handleSave} className="p-6 rounded-xl border bg-card space-y-6">
-        <h2 className="text-lg font-bold flex items-center gap-2">
-          <Key className="w-5 h-5 text-amber-400" /> Optional LLM Synthesis Upgrade
-        </h2>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <label className="space-y-1.5 text-sm">
-            <span className="text-muted-foreground font-medium">Provider</span>
-            <select
-              value={provider}
-              onChange={(e) => setProvider(e.target.value as 'none' | 'gemini' | 'openai')}
-              className="w-full px-3 py-2 rounded-lg border bg-background"
-            >
-              <option value="none">Deterministic Only (No API Key)</option>
-              <option value="gemini">Google Gemini (gemini-2.0-flash)</option>
-              <option value="openai">OpenAI (gpt-4o-mini)</option>
+    <Page title="Settings">
+      <div className="grid gap-12 lg:grid-cols-[1.2fr_1fr]">
+        <form
+          className="space-y-6"
+          onChange={() => setSaved(false)}
+          onSubmit={(e) => {
+            e.preventDefault()
+            updateSettings({ llmProvider: provider, llmApiKey: apiKey.trim(), defaultMaxYear: year ? Number(year) : null })
+            setSaved(true)
+          }}
+        >
+          <div>
+            <h2 className="text-2xl">AI for the agents</h2>
+            <p className="mt-1 text-muted-foreground">
+              Without a key the agents follow rules and make suggestions. With one they write real predictions, translate concepts and argue against their own ideas.
+            </p>
+          </div>
+          <label className="block space-y-1.5">
+            <span className="font-semibold">Provider</span>
+            <select value={provider} onChange={(e) => setProvider(e.target.value as typeof provider)} className="field">
+              <option value="none">None, use rules</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI</option>
             </select>
           </label>
-
-          <label className="space-y-1.5 text-sm">
-            <span className="text-muted-foreground font-medium">Default Time-Travel Cutoff Year</span>
-            <input
-              type="number"
-              min={1950}
-              max={2030}
-              placeholder="Blank = Present day"
-              value={yearCutoff}
-              onChange={(e) => setYearCutoff(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border bg-background"
-            />
-          </label>
-        </div>
-
-        {provider !== 'none' && (
-          <label className="block space-y-1.5 text-sm">
-            <span className="text-muted-foreground font-medium">
-              {provider === 'gemini' ? 'Gemini API Key' : 'OpenAI API Key'} (stored in localStorage only)
-            </span>
-            <input
-              type="password"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={provider === 'gemini' ? 'AIza...' : 'sk-...'}
-              className="w-full px-3 py-2 rounded-lg border bg-background font-mono"
-            />
-          </label>
-        )}
-
-        <div className="flex items-center gap-4">
-          <button
-            type="submit"
-            className="px-5 py-2.5 rounded-lg bg-primary text-primary-foreground font-semibold flex items-center gap-2 hover:bg-primary/90"
-          >
-            <Sparkles className="w-4 h-4" /> Save Preferences
-          </button>
-          {savedNotice && (
-            <span className="text-sm text-emerald-400 flex items-center gap-1.5">
-              <CheckCircle2 className="w-4 h-4" /> Saved locally
-            </span>
+          {provider !== 'none' && (
+            <label className="block space-y-1.5">
+              <span className="font-semibold">{provider === 'gemini' ? 'Gemini' : 'OpenAI'} API key</span>
+              <input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} className="field" />
+              <span className="block text-[15px] text-muted-foreground">Kept in this browser. It is sent to the Invenio server with each search so the agents can use it.</span>
+            </label>
           )}
-        </div>
-      </form>
-
-      <section className="p-6 rounded-xl border bg-card space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <Clock className="w-5 h-5 text-cyan-400" /> Saved Discovery Sessions ({savedSessions.length})
-          </h2>
-          {savedSessions.length > 0 && (
-            <button
-              type="button"
-              onClick={clearHistory}
-              className="text-xs text-rose-400 hover:underline flex items-center gap-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Clear History
-            </button>
-          )}
-        </div>
-
-        {savedSessions.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No saved discoveries yet. Run a cross-domain query on the Dashboard.</p>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {savedSessions.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  loadSession(s.topic, { maxYear: s.maxYear })
-                  navigate('/dashboard')
-                }}
-                className="p-4 rounded-lg border bg-background/60 hover:border-primary/50 text-left transition-colors space-y-1"
-              >
-                <div className="font-semibold text-sm text-foreground">
-                  {s.topic}
-                  {s.maxYear ? <span className="ml-2 text-[11px] text-amber-400">(≤ {s.maxYear})</span> : null}
-                </div>
-                <div className="text-xs text-muted-foreground flex items-center gap-3 flex-wrap">
-                  <span>{s.possibilitiesCount} possibilities</span>
-                  {s.topEmergent && <span className="truncate">{s.topEmergent}</span>}
-                </div>
-              </button>
-            ))}
+          <label className="block space-y-1.5">
+            <span className="font-semibold">Usual cutoff year</span>
+            <input type="number" min={1900} max={THIS_YEAR} value={year} onChange={(e) => setYear(e.target.value)} className="field" />
+            <span className="block text-[15px] text-muted-foreground">Leave empty to use everything known today.</span>
+          </label>
+          <div className="flex items-center gap-4">
+            <button className="btn btn-primary">Save settings</button>
+            <span role="status" className="font-semibold">{saved && 'Settings saved'}</span>
           </div>
-        )}
-      </section>
-    </div>
+        </form>
+
+        <section>
+          <div className="flex items-center justify-between gap-4">
+            <h2 className="text-2xl">Recent topics</h2>
+            {savedSessions.length > 0 && <button type="button" className="link min-h-11" onClick={clearHistory}>Clear all</button>}
+          </div>
+          {savedSessions.length === 0 ? (
+            <p className="mt-2 text-muted-foreground">Topics you explore are listed here.</p>
+          ) : (
+            <ul className="mt-2">
+              {savedSessions.map((s) => (
+                <li key={s.id}>
+                  <button type="button" className="w-full border-t py-3 text-left hover:bg-secondary" onClick={() => { loadSession(s.topic, { maxYear: s.maxYear }); navigate('/dashboard') }}>
+                    <span className="block font-semibold">{capitalise(s.topic)}{s.maxYear ? `, up to ${s.maxYear}` : ''}</span>
+                    <span className="text-[15px] text-muted-foreground">{s.possibilitiesCount} {s.possibilitiesCount === 1 ? 'idea' : 'ideas'}{s.topEmergent && `, first: ${s.topEmergent}`}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+    </Page>
   )
 }

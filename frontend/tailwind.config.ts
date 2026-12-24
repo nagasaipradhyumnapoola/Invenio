@@ -1,136 +1,84 @@
-/** @type {import('tailwindcss').Config} */
+import type { Config } from 'tailwindcss'
 
-/**
- * Tailwind CSS Configuration — Project Invenio
- *
- * Design System Principles:
- * - Dark mode first (class-based)
- * - Professional developer tool aesthetic (inspired by Linear, Vercel, Cursor)
- * - Consistent spacing scale
- * - Neutral-based color palette with accent colors
- *
- * Future: The UI team will extend this configuration with the final design system.
- */
+const token = (name: string) => `hsl(var(--${name}) / <alpha-value>)`
+
+/** Colours are defined as CSS variables in src/index.css; see the note there for what each means. */
 export default {
-  // Dark mode toggled via class on <html>
-  darkMode: ['class'],
-
-  content: [
-    './index.html',
-    './src/**/*.{ts,tsx,js,jsx}',
-  ],
-
+  darkMode: 'class',
+  content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
-      /**
-       * Color Palette
-       * Built around CSS custom properties for easy theming.
-       * All colors use HSL values defined in index.css.
-       */
       colors: {
-        border: 'hsl(var(--border))',
-        input: 'hsl(var(--input))',
-        ring: 'hsl(var(--ring))',
-        background: 'hsl(var(--background))',
-        foreground: 'hsl(var(--foreground))',
-        primary: {
-          DEFAULT: 'hsl(var(--primary))',
-          foreground: 'hsl(var(--primary-foreground))',
-        },
-        secondary: {
-          DEFAULT: 'hsl(var(--secondary))',
-          foreground: 'hsl(var(--secondary-foreground))',
-        },
-        destructive: {
-          DEFAULT: 'hsl(var(--destructive))',
-          foreground: 'hsl(var(--destructive-foreground))',
-        },
-        muted: {
-          DEFAULT: 'hsl(var(--muted))',
-          foreground: 'hsl(var(--muted-foreground))',
-        },
-        accent: {
-          DEFAULT: 'hsl(var(--accent))',
-          foreground: 'hsl(var(--accent-foreground))',
-        },
-        popover: {
-          DEFAULT: 'hsl(var(--popover))',
-          foreground: 'hsl(var(--popover-foreground))',
-        },
-        card: {
-          DEFAULT: 'hsl(var(--card))',
-          foreground: 'hsl(var(--card-foreground))',
-        },
-        // Invenio brand colors
-        invenio: {
-          50:  'hsl(220, 60%, 97%)',
-          100: 'hsl(220, 55%, 93%)',
-          200: 'hsl(220, 50%, 85%)',
-          300: 'hsl(220, 48%, 72%)',
-          400: 'hsl(220, 46%, 58%)',
-          500: 'hsl(220, 70%, 50%)',
-          600: 'hsl(220, 72%, 42%)',
-          700: 'hsl(220, 74%, 34%)',
-          800: 'hsl(220, 72%, 26%)',
-          900: 'hsl(220, 68%, 18%)',
-          950: 'hsl(220, 64%, 10%)',
-        },
+        border: token('border'),
+        input: token('input'),
+        ring: token('ring'),
+        background: token('background'),
+        foreground: token('foreground'),
+        primary: { DEFAULT: token('primary'), foreground: token('primary-foreground') },
+        secondary: { DEFAULT: token('secondary'), foreground: token('secondary-foreground') },
+        destructive: { DEFAULT: token('destructive'), foreground: token('destructive-foreground') },
+        muted: { DEFAULT: token('muted'), foreground: token('muted-foreground') },
+        accent: { DEFAULT: token('accent'), foreground: token('accent-foreground') },
+        popover: { DEFAULT: token('popover'), foreground: token('popover-foreground') },
+        card: { DEFAULT: token('card'), foreground: token('card-foreground') },
+        // Whose idea something is: the researcher's own topic (pale) or the other field (dark)
+        own: { DEFAULT: token('own'), foreground: token('own-foreground'), soft: token('own-soft') },
+        other: { DEFAULT: token('other'), foreground: token('other-foreground'), soft: token('other-soft') },
+        // The only hue in the app. Edges, glows and small marks, never large fills
+        ember: { DEFAULT: token('ember'), red: token('ember-red') },
       },
-
-      /**
-       * Border Radius
-       * Matches shadcn/ui convention using CSS variables.
-       */
+      minHeight: { 11: '2.75rem' },
       borderRadius: {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
       },
-
-      /**
-       * Typography
-       * Inter for UI, JetBrains Mono for code.
-       */
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-        mono: ['JetBrains Mono', 'Fira Code', 'Consolas', 'monospace'],
+        display: ['"Familjen Grotesk"', 'system-ui', 'sans-serif'],
+        sans: ['"Instrument Sans"', 'system-ui', 'sans-serif'],
+        mono: ['ui-monospace', 'Consolas', 'monospace'],
       },
-
-      /**
-       * Keyframe Animations
-       * Used by shadcn/ui components and Framer Motion integrations.
-       */
+      // Used by the Magic UI components in src/components/ui
       keyframes: {
-        'accordion-down': {
-          from: { height: '0' },
-          to: { height: 'var(--radix-accordion-content-height)' },
+        marquee: {
+          from: { transform: 'translateX(0)' },
+          to: { transform: 'translateX(calc(-100% - var(--gap)))' },
         },
-        'accordion-up': {
-          from: { height: 'var(--radix-accordion-content-height)' },
-          to: { height: '0' },
+        'marquee-vertical': {
+          from: { transform: 'translateY(0)' },
+          to: { transform: 'translateY(calc(-100% - var(--gap)))' },
         },
-        'fade-in': {
-          from: { opacity: '0', transform: 'translateY(4px)' },
-          to: { opacity: '1', transform: 'translateY(0)' },
+        shine: {
+          '0%': { 'background-position': '0% 0%' },
+          '50%': { 'background-position': '100% 100%' },
+          to: { 'background-position': '0% 0%' },
         },
-        'slide-in-from-left': {
-          from: { transform: 'translateX(-100%)' },
-          to: { transform: 'translateX(0)' },
+        'shiny-text': {
+          '0%, 90%, 100%': { 'background-position': 'calc(-100% - var(--shiny-width)) 0' },
+          '30%, 60%': { 'background-position': 'calc(100% + var(--shiny-width)) 0' },
         },
-        pulse: {
-          '0%, 100%': { opacity: '1' },
-          '50%': { opacity: '0.4' },
+        orbit: {
+          '0%': { transform: 'rotate(calc(var(--angle) * 1deg)) translateY(calc(var(--radius) * 1px)) rotate(calc(var(--angle) * -1deg))' },
+          '100%': { transform: 'rotate(calc(var(--angle) * 1deg + 360deg)) translateY(calc(var(--radius) * 1px)) rotate(calc((var(--angle) * -1deg) - 360deg))' },
+        },
+        'shimmer-slide': { to: { transform: 'translate(calc(100cqw - 100%), 0)' } },
+        'spin-around': {
+          '0%': { transform: 'translateZ(0) rotate(0)' },
+          '15%, 35%': { transform: 'translateZ(0) rotate(90deg)' },
+          '65%, 85%': { transform: 'translateZ(0) rotate(270deg)' },
+          '100%': { transform: 'translateZ(0) rotate(360deg)' },
         },
       },
       animation: {
-        'accordion-down': 'accordion-down 0.2s ease-out',
-        'accordion-up': 'accordion-up 0.2s ease-out',
-        'fade-in': 'fade-in 0.3s ease-out',
-        'slide-in-from-left': 'slide-in-from-left 0.25s ease-out',
-        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+        marquee: 'marquee var(--duration) infinite linear',
+        'marquee-vertical': 'marquee-vertical var(--duration) linear infinite',
+        shine: 'shine var(--duration) infinite linear',
+        'shiny-text': 'shiny-text 8s infinite',
+        orbit: 'orbit calc(var(--duration)*1s) linear infinite',
+        'shimmer-slide': 'shimmer-slide var(--speed) ease-in-out infinite alternate',
+        'spin-around': 'spin-around calc(var(--speed) * 2) infinite linear',
       },
     },
   },
-
   plugins: [],
-}
+} satisfies Config

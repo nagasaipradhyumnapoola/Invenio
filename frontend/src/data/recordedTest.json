@@ -1,0 +1,344 @@
+{
+  "recorded": "24 December 2026",
+  "results": [
+    {
+      "case": {
+        "id": "neural-networks",
+        "topic": "machine learning",
+        "cutoff_year": 1955,
+        "breakthrough": "The perceptron and neural networks",
+        "breakthrough_year": 1958,
+        "expected_fields": [
+          "neuroscience",
+          "neurophysiology",
+          "nervous system",
+          "neurology",
+          "brain"
+        ],
+        "future_terms": [
+          "backpropagation",
+          "deep learning",
+          "perceptron"
+        ]
+      },
+      "passed": true,
+      "rank": 1,
+      "matched_field": "neuroscience",
+      "top_fields": [
+        "neuroscience",
+        "ant colony foraging",
+        "evolutionary biology",
+        "operations research"
+      ],
+      "evidence": [
+        {
+          "title": "Traumatic avoidance learning: acquisition and extinction in dogs deprived of normal peripheral autonomic function.",
+          "year": 1955,
+          "url": "https://europepmc.org/article/MED/13277724"
+        },
+        {
+          "title": "Growth and plasticity in the nervous system.",
+          "year": 1951,
+          "url": "https://doi.org/10.1098/rspb.1951.0044"
+        },
+        {
+          "title": "NERVOUS system and animal behavior in B-complex deficiencies; maze learning.",
+          "year": 1952,
+          "url": "https://doi.org/10.1111/j.1753-4887.1952.tb01169.x"
+        },
+        {
+          "title": "Effect of size and number of brain cells on learning in larvae of the salamander, Triturus viridescens.",
+          "year": 1955,
+          "url": "https://doi.org/10.1126/science.122.3172.692"
+        }
+      ],
+      "future_terms": [],
+      "chance_of_passing_randomly": 0.093,
+      "agent_basis": {
+        "problem": "rules",
+        "scout": "rules",
+        "translator": "rules",
+        "predictor": "rules",
+        "skeptic": "rules"
+      }
+    },
+    {
+      "case": {
+        "id": "genetic-algorithms",
+        "topic": "optimization methods",
+        "cutoff_year": 1970,
+        "breakthrough": "Genetic algorithms",
+        "breakthrough_year": 1975,
+        "expected_fields": [
+          "evolutionary biology",
+          "genetics",
+          "natural selection"
+        ],
+        "future_terms": [
+          "genetic algorithm",
+          "simulated annealing"
+        ]
+      },
+      "passed": true,
+      "rank": 1,
+      "matched_field": "evolutionary biology",
+      "top_fields": [
+        "evolutionary biology",
+        "ant colony foraging",
+        "catalysis and surface chemistry",
+        "additive manufacturing",
+        "operations research"
+      ],
+      "evidence": [
+        {
+          "title": "Selection in finite populations with multiple alleles. II. Centripetal selection, mutation, and isoallelic variation.",
+          "year": 1970,
+          "url": "https://doi.org/10.1093/genetics/66.1.165"
+        },
+        {
+          "title": "SELECTION IN NATURAL POPULATIONS. 6. VARIATION GENETICS, AND MORE GRAPHS FOR ESTIMATION.",
+          "year": 1967,
+          "url": "https://doi.org/10.1111/j.1558-5646.1967.tb00167.x"
+        },
+        {
+          "title": "The evolution of dominance by selection for an optimum.",
+          "year": 1968,
+          "url": "https://doi.org/10.1093/genetics/58.3.451"
+        },
+        {
+          "title": "Natural selection and the origin of life.",
+          "year": 1970,
+          "url": "https://doi.org/10.1353/pbm.1970.0013"
+        }
+      ],
+      "future_terms": [],
+      "chance_of_passing_randomly": 0.093,
+      "agent_basis": {
+        "problem": "rules",
+        "scout": "rules",
+        "translator": "rules",
+        "predictor": "rules",
+        "skeptic": "rules"
+      }
+    },
+    {
+      "case": {
+        "id": "neocognitron",
+        "topic": "image recognition",
+        "cutoff_year": 1975,
+        "breakthrough": "The neocognitron, ancestor of convolutional networks",
+        "breakthrough_year": 1980,
+        "expected_fields": [
+          "vision science",
+          "visual cortex",
+          "neuroscience",
+          "neurophysiology"
+        ],
+        "future_terms": [
+          "neocognitron",
+          "convolutional network",
+          "deep learning"
+        ]
+      },
+      "passed": true,
+      "rank": 1,
+      "matched_field": "ophthalmology and vision science",
+      "top_fields": [
+        "ophthalmology and vision science",
+        "neuroscience",
+        "differential geometry",
+        "machine learning",
+        "structural architecture"
+      ],
+      "evidence": [
+        {
+          "title": "Translucent occluders and the role of visual cortex in pattern vision.",
+          "year": 1974,
+          "url": "https://doi.org/10.1016/0006-8993(74)90565-4"
+        },
+        {
+          "title": "Studies on visual pattern recognition in man and animals.",
+          "year": 1974,
+          "url": "https://doi.org/10.1016/0042-6989(74)90046-7"
+        },
+        {
+          "title": "Binocular summation and suppression: visually evoked cortical responses to dichoptically presented patterns of different spatial frequencies.",
+          "year": 1974,
+          "url": "https://doi.org/10.1016/0042-6989(74)90213-2"
+        },
+        {
+          "title": "Recovery of pattern vision following serial lesions of striate cortex in rats.",
+          "year": 1975,
+          "url": "https://doi.org/10.1016/0006-8993(75)90398-4"
+        }
+      ],
+      "future_terms": [],
+      "chance_of_passing_randomly": 0.178,
+      "agent_basis": {
+        "problem": "rules",
+        "scout": "rules",
+        "translator": "rules",
+        "predictor": "rules",
+        "skeptic": "rules"
+      }
+    },
+    {
+      "case": {
+        "id": "simulated-annealing",
+        "topic": "combinatorial optimization",
+        "cutoff_year": 1980,
+        "breakthrough": "Simulated annealing",
+        "breakthrough_year": 1983,
+        "expected_fields": [
+          "statistical physics",
+          "statistical mechanics",
+          "metallurgy",
+          "condensed matter"
+        ],
+        "future_terms": [
+          "simulated annealing",
+          "ant colony optimization"
+        ]
+      },
+      "passed": false,
+      "rank": 8,
+      "matched_field": "statistical physics",
+      "top_fields": [
+        "evolutionary biology",
+        "operations research",
+        "ant colony foraging",
+        "catalysis and surface chemistry",
+        "cryptography and consensus"
+      ],
+      "evidence": [
+        {
+          "title": "Selection rules, causality, and unitarity in statistical and quantum physics",
+          "year": 1974,
+          "url": "https://doi.org/10.1007/bf00708553"
+        },
+        {
+          "title": "Statistical Mechanical Calculation of the Density Variation through a Liquid—Vapor Interface",
+          "year": 1972,
+          "url": "https://doi.org/10.1063/1.1677376"
+        }
+      ],
+      "future_terms": [],
+      "chance_of_passing_randomly": 0.178,
+      "agent_basis": {
+        "problem": "rules",
+        "scout": "rules",
+        "translator": "rules",
+        "predictor": "rules",
+        "skeptic": "rules"
+      }
+    },
+    {
+      "case": {
+        "id": "ant-colony-optimization",
+        "topic": "combinatorial optimization",
+        "cutoff_year": 1988,
+        "breakthrough": "Ant colony optimization",
+        "breakthrough_year": 1992,
+        "expected_fields": [
+          "ant colony",
+          "social insects",
+          "entomology",
+          "ants"
+        ],
+        "future_terms": [
+          "ant colony optimization",
+          "swarm intelligence"
+        ]
+      },
+      "passed": true,
+      "rank": 3,
+      "matched_field": "ant colony foraging",
+      "top_fields": [
+        "evolutionary biology",
+        "structural biology",
+        "ant colony foraging",
+        "additive manufacturing",
+        "catalysis and surface chemistry"
+      ],
+      "evidence": [
+        {
+          "title": "Host-plant selection, diet diversity, and optimal foraging in a tropical leafcutting ant.",
+          "year": 1987,
+          "url": "https://doi.org/10.1007/bf00377345"
+        },
+        {
+          "title": "Size and behavior in ants: Constraints on complexity.",
+          "year": 1985,
+          "url": "https://doi.org/10.1073/pnas.82.24.8548"
+        }
+      ],
+      "future_terms": [],
+      "chance_of_passing_randomly": 0.093,
+      "agent_basis": {
+        "problem": "rules",
+        "scout": "rules",
+        "translator": "rules",
+        "predictor": "rules",
+        "skeptic": "rules"
+      }
+    },
+    {
+      "case": {
+        "id": "artificial-immune-systems",
+        "topic": "computer security",
+        "cutoff_year": 1990,
+        "breakthrough": "Artificial immune systems for intrusion detection",
+        "breakthrough_year": 1994,
+        "expected_fields": [
+          "immunology",
+          "immune system"
+        ],
+        "future_terms": [
+          "artificial immune system",
+          "negative selection algorithm"
+        ]
+      },
+      "passed": true,
+      "rank": 1,
+      "matched_field": "immunology",
+      "top_fields": [
+        "immunology",
+        "quantum error correction",
+        "water treatment membranes",
+        "polymer science",
+        "information theory"
+      ],
+      "evidence": [
+        {
+          "title": "Qa-1 restricted recognition of foreign antigen by a gamma delta T-cell hybridoma.",
+          "year": 1989,
+          "url": "https://doi.org/10.1038/340646a0"
+        },
+        {
+          "title": "Experimental induction of systemic lupus erythematosus by recognition of foreign Ia.",
+          "year": 1990,
+          "url": "https://doi.org/10.1016/0090-1229(90)90040-w"
+        },
+        {
+          "title": "T cell-mediated recognition of foreign antigen and the Ia molecule observed by stopped-flow fluorometry.",
+          "year": 1988,
+          "url": "https://doi.org/10.4049/jimmunol.141.5.1471"
+        },
+        {
+          "title": "Recognition of xeno-(HLA, SLA) major histocompatibility complex antigens by mouse cytotoxic T cells is not H-2 restricted: a study with transgenic mice.",
+          "year": 1989,
+          "url": "https://doi.org/10.1073/pnas.86.2.617"
+        }
+      ],
+      "future_terms": [],
+      "chance_of_passing_randomly": 0.093,
+      "agent_basis": {
+        "problem": "rules",
+        "scout": "rules",
+        "translator": "rules",
+        "predictor": "rules",
+        "skeptic": "rules"
+      }
+    }
+  ]
+}

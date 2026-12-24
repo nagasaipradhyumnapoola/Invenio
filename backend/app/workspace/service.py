@@ -1,6 +1,7 @@
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
-from app.workflow.service import get_workflow_service
+from app.core.store import Store, get_store
+from app.workflow.service import RECORD_TTL_SECONDS, WorkflowService, get_workflow_service
 from app.workspace.models import Insight, ReportSection, WorkspaceSession
 
 
@@ -17,25 +18,27 @@ def _to_dict_list(items: List[Any]) -> List[Any]:
 
 
 class WorkspaceService:
-    def __init__(self):
-        self._workspaces: Dict[str, WorkspaceSession] = {}
+    def __init__(self, store: Store, workflows: WorkflowService):
+        self._store = store
+        self._workflows = workflows
 
-    def generate_from_run(self, run_id: str) -> str:
-        wf_service = get_workflow_service()
-        run = wf_service.get_run(run_id)
+    async def generate_from_run(self, run_id: str) -> str:
+        run = await self._workflows.get_run(run_id)
         if not run:
             raise ValueError(f"Workflow run {run_id} not found")
+        if run.status != "completed":
+            raise ValueError(f"Workflow run {run_id} has not completed (status: {run.status})")
 
         snapshot = run.state_snapshot or {}
         domain_a = snapshot.get("domain_a", run.query)
         domain_b = snapshot.get("domain_b", "")
         mode = snapshot.get("mode", "auto")
-        inter_count = snapshot.get("intersection_count", 0)
+        inter_count = snapshot.get("intersection_count")
         distance = snapshot.get("domain_distance", 0.0)
         analogy = snapshot.get("analogy_score", 0.0)
-        white_space = snapshot.get("white_space_novelty", 0.0)
+        white_space = snapshot.get("white_space_novelty")
         opp_score = snapshot.get("opportunity_score", 0.0)
-        maturity = snapshot.get("maturity_stage", "emerging")
+        maturity = snapshot.get("maturity_stage", "unverified")
 
         papers_a = _to_dict_list(snapshot.get("papers_a", []))
         papers_b = _to_dict_list(snapshot.get("papers_b", []))
@@ -71,13 +74,20 @@ class WorkspaceService:
 
         # Build REAL grounded report sections (zero boilerplate!)
         title_pair = f"{domain_a.title()} × {domain_b.title()}" if domain_b else domain_a.title()
+        if inter_count is None or white_space is None:
+            novelty_line = "- **White-Space Novelty:** unverified (OpenAlex did not return a joint paper count)\n"
+        else:
+            novelty_line = (
+                f"- **White-Space Novelty:** {white_space:.0%} "
+                f"(**{inter_count:,}** existing joint works indexed in OpenAlex — *{maturity}*)\n"
+            )
         summary_content = (
             f"Cross-domain discovery ({'Auto-Discovery' if mode == 'auto' else 'Explicit Pair'}) "
             f"analyzed **{title_pair}** across **{len(raw_papers)} real papers** "
             f"({len(papers_a)} in {domain_a}, {len(papers_b)} in {domain_b}, {len(inter_papers)} intersection).\n\n"
             f"- **Domain Distance:** {distance:.0%} (higher = more disparate fields)\n"
             f"- **Structural Analogy Score:** {analogy:.0%} ({len(mech_matches)} shared mechanism families)\n"
-            f"- **White-Space Novelty:** {white_space:.0%} (**{inter_count:,}** existing joint works indexed in OpenAlex — *{maturity}*)\n"
+            f"{novelty_line}"
             f"- **Composite Opportunity Score:** {opp_score:.0%}"
         )
 
@@ -194,15 +204,19 @@ class WorkspaceService:
             cross_domain_data=cross_domain_data,
             raw_papers=raw_papers,
         )
-        self._workspaces[workspace.id] = workspace
+        await self._store.set(f"workspace:{workspace.id}", workspace.model_dump_json(), RECORD_TTL_SECONDS)
         return workspace.id
 
-    def get_workspace(self, workspace_id: str) -> Optional[WorkspaceSession]:
-        return self._workspaces.get(workspace_id)
+    async def get_workspace(self, workspace_id: str) -> Optional[WorkspaceSession]:
+        raw = await self._store.get(f"workspace:{workspace_id}")
+        return WorkspaceSession.model_validate_json(raw) if raw else None
 
 
-workspace_service = WorkspaceService()
+_service: Optional[WorkspaceService] = None
 
 
 def get_workspace_service() -> WorkspaceService:
-    return workspace_service
+    global _service
+    if _service is None:
+        _service = WorkspaceService(get_store(), get_workflow_service())
+    return _service

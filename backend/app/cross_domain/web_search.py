@@ -6,10 +6,11 @@ Sources:
   - Wikipedia    (fast, reliable authoritative summaries for bridge grounding)
   - arXiv        (preprints across CS, physics, math, q-bio, econ)
   - OpenAlex     (primary scholarly index & intersection hit counts, with 429 resilience)
-  - Crossref     (fallback bibliographic index)
+  - Crossref     (old literature, and the fallback when OpenAlex is unavailable)
 """
 
 import asyncio
+import html
 import logging
 import re
 import urllib.parse
@@ -29,10 +30,13 @@ logger = logging.getLogger(__name__)
 _GUIDED_CACHE = TTLCache(ttl_seconds=1200, max_size=256)
 _WIKI_CACHE = TTLCache(ttl_seconds=3600, max_size=256)
 _oa_provider = OpenAlexProvider()
+# Crossref allows three requests at a time in its polite pool
+_crossref_slots = asyncio.Semaphore(3)
 
 
 def _strip_html(text: str) -> str:
-    return re.sub(r"<[^>]+>", " ", text or "").replace("  ", " ").strip()
+    plain = re.sub(r"</?[a-zA-Z][^>]*>", " ", html.unescape(text or ""))
+    return re.sub(r"\s+", " ", plain).strip()
 
 
 async def fetch_wikipedia_summary(topic: str) -> Optional[Dict[str, str]]:
@@ -204,7 +208,8 @@ async def search_europepmc(query: str, limit: int = 10, max_year: Optional[int] 
             if not title:
                 continue
             abstract = _strip_html(item.get("abstractText") or "")
-            if not abstract:
+            # Few papers had abstracts decades ago, so time-travel searches accept titles alone
+            if not abstract and not max_year:
                 continue
             year_raw = item.get("pubYear")
             year = int(year_raw) if year_raw and str(year_raw).isdigit() else None
@@ -333,14 +338,66 @@ async def search_openalex_safe(
         return [], None
 
 
+def _is_court_case(title: str) -> bool:
+    """Crossref also indexes law reports, such as "Smith v. Acme Ltd"."""
+    return bool(re.search(r"\bv\.?\s", title, re.IGNORECASE) and re.search(r"\b(?:co\.|ltd|inc\b|corp)", title, re.IGNORECASE))
+
+
+async def search_crossref_safe(query: str, limit: int = 12, max_year: Optional[int] = None) -> List[Paper]:
+    """Crossref works with a known year; modern ones must also have an abstract."""
+    filters = ["type:journal-article", f"until-pub-date:{int(max_year)}" if max_year else "has-abstract:true"]
+    try:
+        async with _crossref_slots:
+            resp = await get_http_client().get(
+                f"{settings.CROSSREF_BASE_URL}/works",
+                params={
+                    "query.bibliographic": query,
+                    "filter": ",".join(filters),
+                    "rows": limit,
+                    "select": "DOI,title,abstract,author,issued,container-title,is-referenced-by-count",
+                    "mailto": settings.CROSSREF_MAILTO,
+                },
+            )
+        if resp.status_code != 200:
+            return []
+        papers: List[Paper] = []
+        for item in resp.json().get("message", {}).get("items", []):
+            title = _strip_html((item.get("title") or [""])[0])
+            year = ((item.get("issued") or {}).get("date-parts") or [[None]])[0][0]
+            doi = item.get("DOI")
+            if not title or not year or not doi or (max_year and year > max_year) or _is_court_case(title):
+                continue
+            names = [f"{a.get('given', '')} {a.get('family', '')}".strip() for a in item.get("author") or []]
+            papers.append(
+                Paper(
+                    id=f"crossref:{doi}",
+                    provider_id=doi,
+                    title=title,
+                    abstract=_strip_html(item.get("abstract") or ""),
+                    authors=[Author(name=n) for n in names if n][:8],
+                    journal=(item.get("container-title") or ["Crossref"])[0],
+                    year=year,
+                    doi=doi,
+                    url=f"https://doi.org/{doi}",
+                    citation_count=int(item.get("is-referenced-by-count") or 0),
+                    source="crossref",
+                )
+            )
+        return papers
+    except Exception as e:
+        logger.debug(f"Crossref search skipped for '{query}': {e}")
+        return []
+
+
 async def guided_multi_source_search(
     query: str,
     limit: int = 12,
     max_year: Optional[int] = None,
     prefer_epmc: bool = True,
+    use_crossref: bool = True,
 ) -> Tuple[List[Paper], Optional[int], Dict[str, int]]:
     """
-    Resilient multi-source paper search across Europe PMC, arXiv, and OpenAlex.
+    Resilient multi-source paper search across Europe PMC, arXiv, OpenAlex and Crossref.
     Returns (ranked_papers, openalex_total_or_None, source_counts_dict).
     Never invents fake counts on HTTP 429!
     """
@@ -354,7 +411,9 @@ async def guided_multi_source_search(
         search_arxiv_safe(query, limit=min(10, limit), max_year=max_year),
         search_openalex_safe(query, limit=limit, max_year=max_year),
     ]
-    epmc_res, arxiv_res, oa_res = await asyncio.gather(*tasks, return_exceptions=True)
+    if max_year and use_crossref:
+        tasks.append(search_crossref_safe(query, limit=limit, max_year=max_year))
+    epmc_res, arxiv_res, oa_res, *crossref_res = await asyncio.gather(*tasks, return_exceptions=True)
 
     epmc_papers = epmc_res if isinstance(epmc_res, list) else []
     arxiv_papers = arxiv_res if isinstance(arxiv_res, list) else []
@@ -362,18 +421,22 @@ async def guided_multi_source_search(
         oa_papers, oa_total = oa_res
     else:
         oa_papers, oa_total = [], None
+    crossref_papers = crossref_res[0] if crossref_res and isinstance(crossref_res[0], list) else []
+    if not max_year and use_crossref and oa_total is None:
+        crossref_papers = await search_crossref_safe(query, limit=limit)
 
     source_counts = {
         "europepmc": len(epmc_papers),
         "arxiv": len(arxiv_papers),
         "openalex": len(oa_papers),
+        "crossref": len(crossref_papers),
     }
 
-    combined = oa_papers + epmc_papers + arxiv_papers
+    combined = oa_papers + epmc_papers + crossref_papers + arxiv_papers
     deduped = Deduplicator.deduplicate(combined)
-    # Prioritize papers that have real abstracts!
+    # Prefer papers with real abstracts, except in the past, where few have one
     with_abs = [p for p in deduped if p.abstract and len(p.abstract) > 60]
-    pool = with_abs if len(with_abs) >= min(4, len(deduped)) else deduped
+    pool = with_abs if not max_year and len(with_abs) >= min(4, len(deduped)) else deduped
     ranked = RankingEngine.rank(pool, query)[:limit]
 
     result = (ranked, oa_total, source_counts)

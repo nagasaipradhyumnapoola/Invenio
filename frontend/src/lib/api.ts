@@ -70,7 +70,10 @@ export async function startWorkflow(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   })
-  if (!response.ok) throw new Error(`API error: ${response.status}`)
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null)
+    throw new Error(errorData?.detail || `API error: ${response.status}`)
+  }
   return response.json()
 }
 
@@ -243,5 +246,30 @@ export async function exportWorkspace(workspaceId: string, format: string): Prom
     body: JSON.stringify({ workspace_id: workspaceId, format }),
   })
   if (!response.ok) throw new Error(`API error: ${response.status}`)
+  return response.json()
+}
+
+export interface RediscoveryResult {
+  case: { id: string; topic: string; cutoff_year: number; breakthrough: string; breakthrough_year: number }
+  passed: boolean
+  rank: number | null
+  matched_field: string | null
+  top_fields: string[]
+  evidence: Array<{ title: string; year: number; url: string }>
+  future_terms: string[]
+  chance_of_passing_randomly: number
+  agent_basis: Record<string, 'llm' | 'rules'>
+}
+
+export async function runRediscovery(caseId: string, llm?: { provider: string; key: string }): Promise<RediscoveryResult> {
+  const response = await fetch(`${API_BASE_URL}${API_PREFIX}/correlation/rediscovery`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ case_id: caseId, llm_provider: llm?.provider ?? 'none', llm_api_key: llm?.key ?? null }),
+  })
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => null)
+    throw new Error(errorData?.detail || `The server answered with error ${response.status}.`)
+  }
   return response.json()
 }

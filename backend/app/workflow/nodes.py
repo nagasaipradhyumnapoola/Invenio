@@ -18,6 +18,7 @@ from app.cross_domain.agents import (
     EvidenceNoveltyAgent,
     HypothesisSynthesisAgent,
     MultiDomainResearchAgent,
+    format_joint_count,
 )
 from app.cross_domain.mechanisms import parse_domain_query
 
@@ -63,7 +64,7 @@ class DomainScoutNode(BaseNode):
             top_mechs = ", ".join(candidates[0].shared_mechanisms[:2]) or "structural primitives"
             msg = (
                 f"Auto-discovered distant domain '{chosen_b}' for '{domain_a}' "
-                f"(shared: {top_mechs}; {candidates[0].existing_intersection_count:,} existing joint papers)."
+                f"(shared: {top_mechs}; {format_joint_count(candidates[0].existing_intersection_count)})."
             )
         elif swanson_bridges:
             chosen_b = swanson_bridges[0].target_field
@@ -129,7 +130,7 @@ class ResearchSearchNode(BaseNode):
             0.95,
             (
                 f"Fetched {len(papers_a)} '{domain_a}' papers, {len(papers_b)} '{domain_b}' papers, "
-                f"and {len(inter_papers)} intersection papers ({count_inter:,} indexed in OpenAlex)."
+                f"and {len(inter_papers)} intersection papers (OpenAlex index: {format_joint_count(count_inter)})."
             ),
         )
 
@@ -153,15 +154,17 @@ class AnalogyCorrelationNode(BaseNode):
             domain_b=domain_b,
             papers_a=papers_a,
             papers_b=papers_b,
-            count_a=state.get("count_a", len(papers_a)),
-            count_b=state.get("count_b", len(papers_b)),
-            count_inter=state.get("intersection_count", 0),
+            count_a=state.get("count_a"),
+            count_b=state.get("count_b"),
+            count_inter=state.get("intersection_count"),
         )
 
         top_m = res["mechanism_matches"][0].label if res["mechanism_matches"] else "none yet"
+        novelty = res["white_space_novelty"]
+        novelty_text = "unverified" if novelty is None else f"{novelty:.0%} ({res['maturity_stage']})"
         msg = (
             f"Distance {res['domain_distance']:.0%} | Analogy {res['analogy_score']:.0%} | "
-            f"White-space {res['white_space_novelty']:.0%} ({res['maturity_stage']}). "
+            f"White-space {novelty_text}. "
             f"Found {len(res['mechanism_matches'])} shared mechanisms (top: {top_m}) and "
             f"{len(res['bridges'])} paper bridges."
         )
@@ -226,10 +229,10 @@ class HypothesisNode(BaseNode):
             domain_b=state["domain_b"],
             domain_distance=state.get("domain_distance", 0.5),
             analogy_score=state.get("analogy_score", 0.0),
-            white_space_novelty=state.get("white_space_novelty", 0.5),
+            white_space_novelty=state.get("white_space_novelty"),
             opportunity_score=state.get("opportunity_score", 0.0),
-            maturity_stage=state.get("maturity_stage", "emerging"),
-            intersection_count=state.get("intersection_count", 0),
+            maturity_stage=state.get("maturity_stage", "unverified"),
+            intersection_count=state.get("intersection_count"),
             mechanism_matches=state.get("mechanism_matches", []),
             bridges=state.get("bridges", []),
             lim_method_pairs=state.get("limitation_method_pairs", []),
@@ -262,12 +265,12 @@ class ReportNode(BaseNode):
             "papers_a": len(state.get("papers_a", [])),
             "papers_b": len(state.get("papers_b", [])),
             "intersection_papers": len(state.get("intersection_papers", [])),
-            "existing_intersection_count": state.get("intersection_count", 0),
+            "existing_intersection_count": state.get("intersection_count"),
             "domain_distance": state.get("domain_distance", 0.0),
             "analogy_score": state.get("analogy_score", 0.0),
-            "white_space_novelty": state.get("white_space_novelty", 0.0),
+            "white_space_novelty": state.get("white_space_novelty"),
             "opportunity_score": state.get("opportunity_score", 0.0),
-            "maturity_stage": state.get("maturity_stage", "emerging"),
+            "maturity_stage": state.get("maturity_stage", "unverified"),
             "shared_mechanisms_count": len(mechs),
             "bridges_found": len(bridges),
             "gaps_found": len(gaps),

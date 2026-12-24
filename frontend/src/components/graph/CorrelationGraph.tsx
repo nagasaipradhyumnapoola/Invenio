@@ -9,7 +9,6 @@ import {
   Edge,
   ConnectionMode,
   MarkerType,
-  MiniMap,
 } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import * as d3 from 'd3-force'
@@ -49,15 +48,16 @@ export function CorrelationGraph({ nodes: rawNodes, edges: rawEdges, onNodeSelec
 
     const simulation = d3
       .forceSimulation(simulationNodes)
-      .force('charge', d3.forceManyBody().strength(-2000))
+      .force('charge', d3.forceManyBody().strength(-1200))
       .force('center', d3.forceCenter(400, 300))
       .force(
         'link',
         d3
           .forceLink(simulationEdges)
           .id((d: any) => d.id)
-          .distance((d: any) => 150 - (d.weight * 100)) // Stronger weight = closer
+          .distance((d: any) => 340 - d.weight * 100) // Stronger weight = closer
       )
+      .force('collide', d3.forceCollide(130)) // keeps labels from covering each other
       .stop()
 
     // Run simulation synchronously
@@ -77,13 +77,12 @@ export function CorrelationGraph({ nodes: rawNodes, edges: rawEdges, onNodeSelec
       id: e.id,
       source: e.source,
       target: e.target,
-      label: `${(e.weight * 100).toFixed(0)}%`,
-      type: 'smoothstep',
-      animated: e.weight > 0.5,
-      style: { stroke: 'hsl(var(--primary))', strokeWidth: e.weight * 3 },
+      type: 'straight',
+      animated: false,
+      style: { stroke: 'hsl(0 0% 36%)', strokeWidth: 1 + e.weight * 4 },
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: 'hsl(var(--primary))',
+        color: 'hsl(0 0% 36%)',
       },
       data: { raw: e }
     }))
@@ -122,17 +121,13 @@ export function CorrelationGraph({ nodes: rawNodes, edges: rawEdges, onNodeSelec
         onPaneClick={onPaneClick}
         nodeTypes={customNodeTypes}
         connectionMode={ConnectionMode.Loose}
+        colorMode="dark"
         fitView
         className="bg-background"
         minZoom={0.2}
       >
-        <Background color="hsl(var(--muted-foreground))" gap={16} size={1} />
-        <Controls className="!bg-card !border-border !fill-foreground" />
-        <MiniMap 
-          className="!bg-card !border-border rounded-lg shadow-sm"
-          maskColor="hsl(var(--muted) / 0.5)"
-          nodeColor="hsl(var(--primary))"
-        />
+        <Background color="hsl(var(--border))" gap={22} size={2} />
+        <Controls showInteractive={false} />
       </ReactFlow>
 
       {/* Evidence Drawer */}

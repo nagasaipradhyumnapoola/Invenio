@@ -29,6 +29,7 @@ from app.schemas.research import SearchResponse
 from app.services.research import ResearchService
 from app.core.config import settings
 from app.core.http_client import get_http_client
+from app.core.rate_limit import limit_search
 from app.cross_domain.text_math import TTLCache
 
 router = APIRouter()
@@ -40,7 +41,7 @@ def get_research_service() -> ResearchService:
     return ResearchService()
 
 
-@router.get("/search", response_model=SearchResponse)
+@router.get("/search", response_model=SearchResponse, dependencies=[Depends(limit_search)])
 async def search_papers(
     query: str = Query(..., description="Search query string"),
     limit: int = Query(settings.PROVIDER_MAX_RESULTS, ge=1, le=100),
@@ -54,7 +55,7 @@ async def search_papers(
     return await service.search_papers(query=query, limit=limit, source_filter=source)
 
 
-@router.get("/datasets")
+@router.get("/datasets", dependencies=[Depends(limit_search)])
 async def search_datasets(
     query: str = Query(..., min_length=2),
     limit: int = Query(12, ge=1, le=30),
@@ -96,7 +97,7 @@ async def search_datasets(
         return {"query": query, "datasets": [], "total": 0, "error": str(e)}
 
 
-@router.get("/repositories")
+@router.get("/repositories", dependencies=[Depends(limit_search)])
 async def search_repositories(
     query: str = Query(..., min_length=2),
     limit: int = Query(12, ge=1, le=30),

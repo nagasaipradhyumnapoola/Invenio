@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { Download, FileText, Loader2 } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router-dom'
+import { Download, Loader2 } from 'lucide-react'
+import { Empty, Notice, Page } from '@/components/ui/kit'
 import { useWorkspace, useGenerateWorkspace, useExportWorkspace } from '@/hooks/useWorkspace'
 import { DocumentEditor } from '@/components/workspace/DocumentEditor'
 import { ExportModal } from '@/components/workspace/ExportModal'
@@ -10,24 +11,26 @@ import { useSessionStore } from '../store/useSessionStore'
 
 export function Workspace() {
   const [searchParams] = useSearchParams()
-  const runId = searchParams.get('run_id') || useSessionStore(state => state.activeSessionId)
+  const activeSessionId = useSessionStore(state => state.activeSessionId)
+  const runId = searchParams.get('run_id') || activeSessionId
   
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const [showExport, setShowExport] = useState(false)
 
-  const { mutateAsync: generate, isPending: isGenerating } = useGenerateWorkspace()
-  const { data, isLoading, error } = useWorkspace(workspaceId)
+  const { mutateAsync: generate, isPending: isGenerating, error: generateError } = useGenerateWorkspace()
+  const { data, error: loadError } = useWorkspace(workspaceId)
   const { mutateAsync: exportReport } = useExportWorkspace()
 
+  const error = generateError || loadError
   const packages = useSessionStore(state => state.packages)
-  const isStatelessSession = Boolean(runId && runId.startsWith('cd-'))
+  const isStatelessSession = Boolean(runId && /^(cd|radar)-/.test(runId))
 
   // Auto-generate workspace if we arrive with a workflow run_id (not a stateless cross-domain session)
   useEffect(() => {
-    if (runId && !isStatelessSession && !workspaceId && !isGenerating) {
+    if (runId && !isStatelessSession && !workspaceId && !isGenerating && !generateError) {
       generate(runId).then((res) => setWorkspaceId(res.workspace_id)).catch(console.error)
     }
-  }, [runId, isStatelessSession, workspaceId, isGenerating, generate])
+  }, [runId, isStatelessSession, workspaceId, isGenerating, generateError, generate])
 
   const handleExport = async (format: 'markdown' | 'html' | 'bibtex') => {
     if (!workspaceId) return
@@ -51,7 +54,7 @@ export function Workspace() {
     sections: [
       {
         id: 'summary',
-        title: 'Cross-Domain Synthesis',
+        title: 'Ideas',
         type: 'summary' as const,
         content: packages.reportPackage?.markdown_content || '',
         insights: (packages.crossDomainPackage.opportunities || []).map((o: any) => ({
@@ -67,59 +70,34 @@ export function Workspace() {
     ],
   } : null)
 
-  if (error) {
+  if (!runId) {
     return (
-      <div className="flex h-full items-center justify-center bg-background text-destructive p-8">
-        Error loading workspace: {error.message}
-      </div>
+      <Page title="Report">
+        <Empty title="No report yet" action={<Link to="/workflow" className="btn btn-primary">Write a report</Link>}>
+          Explore a topic or run the research copilot, and the report opens here.
+        </Empty>
+      </Page>
     )
   }
 
-  if (isGenerating || isLoading || !workspace) {
+  if (error) return <Page title="Report"><Notice tone="error">The report could not be opened: {error.message}</Notice></Page>
+
+  if (!workspace) {
     return (
-      <div className="flex flex-col h-full items-center justify-center bg-background space-y-4">
-        <Loader2 className="w-12 h-12 text-primary animate-spin" />
-        <p className="text-muted-foreground animate-pulse">Synthesizing Research Workspace...</p>
-      </div>
+      <Page title="Report">
+        <p className="flex items-center gap-3 text-lg" role="status"><Loader2 className="size-5 animate-spin" /> Putting the report together</p>
+      </Page>
     )
   }
 
   return (
-    <div className="flex flex-col h-full bg-background relative overflow-hidden text-foreground">
-      {/* Stacked non-overlapping header */}
-      <header className="shrink-0 z-20 px-6 py-4 bg-background border-b flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <div className="p-2 bg-primary/10 rounded-lg text-primary">
-            <FileText className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">Research Studio</h1>
-            <p className="text-xs text-muted-foreground font-mono">
-              Workspace ID: {workspace.id.split('-')[0]}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex gap-2">
-          <button 
-            onClick={() => setShowExport(true)}
-            className="px-4 py-2 bg-muted hover:bg-muted/80 text-foreground rounded-lg font-semibold flex items-center gap-2 transition-colors"
-          >
-            <Download className="w-4 h-4" />
-            Export
-          </button>
-        </div>
-      </header>
-
-      {/* Main Document Editor */}
-      <main className="flex-1 overflow-y-auto custom-scrollbar">
-        <DocumentEditor sections={workspace.sections} />
-      </main>
-
-      {/* Export Modal Overlay */}
-      {showExport && (
-        <ExportModal onExport={handleExport} onClose={() => setShowExport(false)} />
-      )}
-    </div>
+    <Page
+      title="Report"
+      intro={workspace.query}
+      actions={workspaceId && <button type="button" onClick={() => setShowExport(true)} className="btn btn-plain"><Download className="size-4" /> Download</button>}
+    >
+      <DocumentEditor key={workspace.id} sections={workspace.sections} />
+      {showExport && <ExportModal onExport={handleExport} onClose={() => setShowExport(false)} />}
+    </Page>
   )
 }

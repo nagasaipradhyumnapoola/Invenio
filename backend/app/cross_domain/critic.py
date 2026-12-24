@@ -7,12 +7,9 @@ when the user supplies a Gemini or OpenAI API key (env or per-request header).
 
 import json
 import logging
-import os
-import re
 from typing import Any, Dict, List, Optional, Tuple
 
-import httpx
-
+from app.cross_domain.llm_access import complete_json, resolve_llm
 from app.cross_domain.models import (
     CrossDomainBridge,
     LimitationMethodPair,
@@ -84,7 +81,7 @@ def evaluate_skeptic_deterministic(
     domain_b: str,
     domain_distance: float,
     analogy_score: float,
-    intersection_count: int,
+    intersection_count: Optional[int],
     maturity_stage: str,
     mechanism_matches: List[MechanismMatch],
     shared_citations: List[SharedCitation],
@@ -99,50 +96,54 @@ def evaluate_skeptic_deterministic(
 
     # Strengths
     if domain_distance >= 0.80:
-        strengths.append(f"High genuine field separation ({domain_distance:.0%}) between {domain_a} and {domain_b}.")
+        strengths.append(f"{domain_b[:1].upper()}{domain_b[1:]} is far from {domain_a}, so people in your field may not have looked there.")
         score += 0.15
     if shared_citations:
         strengths.append(
-            f"{len(shared_citations)} shared foundational citation(s) mathematically link both literatures."
+            f"Papers in both fields cite {len(shared_citations)} of the same earlier works."
         )
         score += 0.20
     strong_mechs = [m for m in mechanism_matches if len(m.paper_a_ids) >= 2 and len(m.paper_b_ids) >= 2]
     if strong_mechs:
         strengths.append(
-            f"{len(strong_mechs)} shared mechanism(s) supported by >=2 independent papers in BOTH fields."
+            f"{len(strong_mechs)} shared mechanism(s) appear in at least two papers on each side."
         )
         score += 0.15
     if lim_method_pairs:
         strengths.append(
-            f"{len(lim_method_pairs)} concrete limitation→method transfer candidate(s) extracted from real abstracts."
+            f"{len(lim_method_pairs)} abstract(s) name a limit that a method in the other field addresses."
         )
         score += 0.10
     if maturity_stage in ("white-space", "emerging"):
-        strengths.append(f"Intersection is still under-explored ({intersection_count:,} OpenAlex works — {maturity_stage}).")
+        strengths.append(f"Few people work on both fields together ({intersection_count:,} papers).")
         score += 0.08
 
     # Critiques / skepticism
     if len(papers_a) < 8 or len(papers_b) < 8:
-        critiques.append("Small retrieved corpus on at least one side limits statistical confidence.")
+        critiques.append("I found fewer than eight papers on one side, which is thin.")
         score -= 0.12
     if not shared_citations:
         critiques.append(
-            "Zero shared foundational citations found in the sampled papers — this bridge could be conceptual rather than mathematically unified."
+            "None of the papers I sampled cite the same earlier work, so the link may be only an idea so far."
         )
         score -= 0.10
     if analogy_score < 0.35:
         critiques.append(
-            f"Modest structural analogy score ({analogy_score:.0%}) — risk that the connection is only a surface metaphor."
+            f"The two sets of papers share little mechanism ({analogy_score:.0%}), so the likeness may be only on the surface."
         )
         score -= 0.15
     if maturity_stage == "saturated":
         critiques.append(
-            f"Existing intersection is already heavily populated ({intersection_count:,} works) — look for a narrower sub-mechanism to stay novel."
+            f"Many people already work here ({intersection_count:,} papers), so look for a narrower question."
         )
         score -= 0.15
+    if intersection_count is None:
+        critiques.append(
+            "OpenAlex did not answer, so I cannot tell whether this is new."
+        )
     if not lim_method_pairs:
         critiques.append(
-            "No direct limitation→method transfer pair was matched in abstracts; validate the practical pain point before investing."
+            "No abstract names a limit that the other field clearly fixes. Check the need is real before investing time."
         )
         score -= 0.06
     if not critiques:
@@ -152,7 +153,9 @@ def evaluate_skeptic_deterministic(
 
     # Required validations
     validations.append(f"Build a formal variable-by-variable mapping between {domain_a} and {domain_b} models.")
-    if intersection_count > 0:
+    if intersection_count is None:
+        validations.append("Search the literature for existing A∩B papers before claiming this direction is new.")
+    elif intersection_count > 0:
         validations.append(
             f"Audit the top {min(20, intersection_count)} existing A∩B papers to confirm your exact hypothesis isn't already published."
         )
@@ -184,34 +187,18 @@ async def _try_llm_enhance(
     mechanism_matches: List[MechanismMatch],
     bridges: List[CrossDomainBridge],
     shared_citations: List[SharedCitation],
-    intersection_count: int,
+    intersection_count: Optional[int],
     llm_provider: Optional[str] = None,
     llm_api_key: Optional[str] = None,
 ) -> Optional[Tuple[List[RosettaRow], SkepticVerdict]]:
     """
     Optional LLM upgrade for rich Rosetta Stone mappings + Skeptic Critique.
-    Supports Gemini (GEMINI_API_KEY) and OpenAI (OPENAI_API_KEY) with zero
-    hard dependency on vendor SDKs (pure httpx).
+    Supports Gemini and OpenAI; see llm_access for which key is used.
     """
-    if llm_provider and llm_provider.strip().lower() == "none":
+    llm = resolve_llm(llm_provider, llm_api_key)
+    if llm is None:
         return None
-
-    gemini_key = (llm_api_key if llm_provider == "gemini" else None) or os.getenv("GEMINI_API_KEY")
-    openai_key = (llm_api_key if llm_provider == "openai" else None) or os.getenv("OPENAI_API_KEY")
-
-    provider = None
-    api_key = None
-    if llm_provider == "openai" and openai_key:
-        provider, api_key = "openai", openai_key
-    elif llm_provider == "gemini" and gemini_key:
-        provider, api_key = "gemini", gemini_key
-    elif gemini_key:
-        provider, api_key = "gemini", gemini_key
-    elif openai_key:
-        provider, api_key = "openai", openai_key
-
-    if not provider or not api_key:
-        return None
+    provider, api_key = llm
 
     context = {
         "domain_a": domain_a,
@@ -239,35 +226,7 @@ async def _try_llm_enhance(
     )
 
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            if provider == "gemini":
-                url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={api_key}"
-                resp = await client.post(
-                    url,
-                    json={
-                        "contents": [{"parts": [{"text": prompt}]}],
-                        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.2},
-                    },
-                )
-                resp.raise_for_status()
-                raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
-            else:
-                resp = await client.post(
-                    "https://api.openai.com/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json={
-                        "model": "gpt-4o-mini",
-                        "temperature": 0.2,
-                        "response_format": {"type": "json_object"},
-                        "messages": [{"role": "user", "content": prompt}],
-                    },
-                )
-                resp.raise_for_status()
-                raw_text = resp.json()["choices"][0]["message"]["content"]
-
-        # Strip markdown fences if present
-        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip())
-        parsed = json.loads(cleaned)
+        parsed = await complete_json(provider, api_key, prompt, temperature=0.2)
         rosetta = [RosettaRow(**r) for r in parsed.get("rosetta_stone", [])[:6]]
         sv_data = parsed.get("skeptic_verdict", {})
         verdict = SkepticVerdict(
@@ -293,7 +252,7 @@ class SkepticCriticAgent:
         domain_b: str,
         domain_distance: float,
         analogy_score: float,
-        intersection_count: int,
+        intersection_count: Optional[int],
         maturity_stage: str,
         mechanism_matches: List[MechanismMatch],
         bridges: List[CrossDomainBridge],

@@ -18,7 +18,7 @@ async def generate_workspace(
 ) -> GenerateWorkspaceResponse:
     """Generates a rich research workspace from a completed workflow run."""
     try:
-        workspace_id = service.generate_from_run(request.run_id)
+        workspace_id = await service.generate_from_run(request.run_id)
         return GenerateWorkspaceResponse(workspace_id=workspace_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e))
@@ -29,7 +29,7 @@ async def get_workspace(
     service: WorkspaceService = Depends(get_workspace_service)
 ) -> WorkspaceResponse:
     """Retrieves a generated workspace."""
-    workspace = service.get_workspace(workspace_id)
+    workspace = await service.get_workspace(workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
     return WorkspaceResponse(workspace=workspace)
@@ -40,7 +40,7 @@ async def export_workspace(
     service: WorkspaceService = Depends(get_workspace_service)
 ) -> ExportWorkspaceResponse:
     """Exports a workspace to the requested format."""
-    workspace = service.get_workspace(request.workspace_id)
+    workspace = await service.get_workspace(request.workspace_id)
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
         

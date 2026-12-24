@@ -1,97 +1,59 @@
-import { motion } from 'framer-motion'
-import { Download, FileDown, Code, CheckCircle2 } from 'lucide-react'
 import { useState } from 'react'
+import * as Dialog from '@radix-ui/react-dialog'
+import { Loader2, X } from 'lucide-react'
+import { Notice } from '@/components/ui/kit'
+
+type Format = 'markdown' | 'html' | 'bibtex'
+
+const FORMATS: Array<{ id: Format; label: string; use: string }> = [
+  { id: 'markdown', label: 'Markdown', use: 'For notes, Notion or GitHub' },
+  { id: 'html', label: 'Web page', use: 'Opens in any browser' },
+  { id: 'bibtex', label: 'References', use: 'BibTeX, for LaTeX and citation managers' },
+]
 
 interface ExportModalProps {
-  onExport: (format: 'markdown' | 'html' | 'bibtex') => Promise<void>
+  onExport: (format: Format) => Promise<void>
   onClose: () => void
 }
 
 export function ExportModal({ onExport, onClose }: ExportModalProps) {
-  const [loadingFormat, setLoadingFormat] = useState<string | null>(null)
-  const [success, setSuccess] = useState(false)
+  const [busy, setBusy] = useState<Format | null>(null)
+  const [error, setError] = useState<string | null>(null)
 
-  const handleExport = async (format: 'markdown' | 'html' | 'bibtex') => {
-    setLoadingFormat(format)
+  const run = async (format: Format) => {
+    setBusy(format)
+    setError(null)
     try {
       await onExport(format)
-      setSuccess(true)
-      setTimeout(() => {
-        setSuccess(false)
-        onClose()
-      }, 2000)
+      onClose()
     } catch (e) {
-      console.error(e)
-    } finally {
-      setLoadingFormat(null)
+      setError(e instanceof Error ? e.message : 'The file could not be created.')
+      setBusy(null)
     }
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95 }}
-        animate={{ opacity: 1, scale: 1 }}
-        className="bg-card border shadow-2xl rounded-2xl p-6 w-[400px] flex flex-col relative"
-      >
-        <button onClick={onClose} className="absolute top-4 right-4 text-muted-foreground hover:text-foreground">
-          &times;
-        </button>
-        
-        <h2 className="text-xl font-bold mb-2">Export Research Report</h2>
-        <p className="text-sm text-muted-foreground mb-6">
-          Download the synthesized intelligence in your preferred format.
-        </p>
-
-        {success ? (
-          <div className="flex flex-col items-center justify-center py-8">
-            <CheckCircle2 className="w-12 h-12 text-green-500 mb-2" />
-            <p className="font-semibold text-green-500">Export Successful</p>
+    <Dialog.Root open onOpenChange={(open) => !open && onClose()}>
+      <Dialog.Portal>
+        <Dialog.Overlay className="fixed inset-0 z-40 bg-black/70" />
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[26rem] max-w-[92vw] -translate-x-1/2 -translate-y-1/2 ember-edge rounded-3xl bg-card p-6" aria-describedby={undefined}>
+          <div className="flex items-center justify-between">
+            <Dialog.Title className="text-2xl">Download the report</Dialog.Title>
+            <Dialog.Close className="grid size-11 place-items-center rounded-full hover:bg-muted" aria-label="Close"><X className="size-5" /></Dialog.Close>
           </div>
-        ) : (
-          <div className="grid gap-3">
-            <ExportButton
-              icon={<FileDown className="w-5 h-5" />}
-              label="Markdown (.md)"
-              description="Rich text format for Notion or GitHub"
-              isLoading={loadingFormat === 'markdown'}
-              onClick={() => handleExport('markdown')}
-            />
-            <ExportButton
-              icon={<Code className="w-5 h-5" />}
-              label="HTML (.html)"
-              description="Styled web page for publishing"
-              isLoading={loadingFormat === 'html'}
-              onClick={() => handleExport('html')}
-            />
-            <ExportButton
-              icon={<Download className="w-5 h-5" />}
-              label="BibTeX (.bib)"
-              description="Citation export for LaTeX managers"
-              isLoading={loadingFormat === 'bibtex'}
-              onClick={() => handleExport('bibtex')}
-            />
-          </div>
-        )}
-      </motion.div>
-    </div>
-  )
-}
-
-function ExportButton({ icon, label, description, isLoading, onClick }: any) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={isLoading}
-      className="flex items-center text-left p-3 rounded-xl border bg-card hover:bg-muted/50 hover:border-primary/50 transition-all group disabled:opacity-50"
-    >
-      <div className="p-2 bg-muted rounded-lg group-hover:text-primary transition-colors mr-3">
-        {isLoading ? <div className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin" /> : icon}
-      </div>
-      <div>
-        <h4 className="font-semibold text-sm">{label}</h4>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
-    </button>
+          <ul className="mt-4">
+            {FORMATS.map((f) => (
+              <li key={f.id}>
+                <button type="button" disabled={busy !== null} onClick={() => run(f.id)} className="flex w-full items-center justify-between border-t py-4 text-left hover:bg-secondary disabled:opacity-60">
+                  <span><span className="block font-semibold">{f.label}</span><span className="text-[15px] text-muted-foreground">{f.use}</span></span>
+                  {busy === f.id && <Loader2 className="size-5 animate-spin" />}
+                </button>
+              </li>
+            ))}
+          </ul>
+          {error && <Notice tone="error">{error}</Notice>}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
   )
 }

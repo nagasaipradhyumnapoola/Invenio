@@ -225,23 +225,24 @@ export const useSessionStore = create<SessionState>((set, get) => ({
       }
 
       const mdSections = [
-        `# Interdisciplinary Radar: ${radar.seed_topic}${maxYear ? ` (≤ ${maxYear})` : ''}`,
-        `Discovered **${possibilities.length} diverse interdisciplinary possibilities** across **${radar.summary?.discipline_groups_covered || 0} distinct discipline groups**.`,
+        `# New fields for ${radar.seed_topic}${maxYear ? ` (≤ ${maxYear})` : ''}`,
+        `${possibilities.length} fields kept, ${(radar.rejected_candidates || []).length} rejected.`,
         ...possibilities.map(
           (p: any, i: number) =>
-            `## ${i + 1}. ${p.headline}\n\n- **Stage:** ${p.maturity_stage} (${(p.existing_intersection_count || 0).toLocaleString()} existing works)\n- **Skeptic Verdict:** ${p.skeptic_verdict?.verdict} (${Math.round((p.skeptic_verdict?.rigor_score || 0) * 100)}%)\n\n**Why it connects:** ${p.why_it_connects}\n\n**How it works:** ${p.how_it_works}\n\n**Research question:** ${p.research_question}`
+            `## ${i + 1}. ${p.emergent_topic_name}\n\n- **Existing joint work:** ${p.maturity_stage} (${p.existing_intersection_count == null ? 'existing work count unverified' : `${p.existing_intersection_count.toLocaleString()} existing works`})\n- **Skeptic Verdict:** ${p.skeptic_verdict?.verdict} (${Math.round((p.skeptic_verdict?.rigor_score || 0) * 100)}%)\n\n**Why it connects:** ${p.why_it_connects}\n\n**Direction:** ${p.what_it_could_become}\n\n**First experiment:** ${p.prediction?.first_experiment}\n\n**What would prove it wrong:** ${p.prediction?.falsifier}`
         ),
       ].join('\n\n')
 
       const hypotheses = possibilities.map((p: any) => ({
         id: p.id,
         title: p.headline,
+        new_field: p.emergent_topic_name,
         domain_a: radar.seed_topic,
         domain_b: p.target_domain,
         maturity_stage: p.maturity_stage,
         hypothesis: p.what_it_could_become,
         research_question: p.research_question,
-        experimental_protocol: p.how_it_works,
+        experimental_protocol: p.prediction?.first_experiment || p.how_it_works,
         opportunity_score: p.opportunity_score,
         domain_distance: p.domain_distance,
         analogy_score: p.analogy_score,

@@ -182,36 +182,18 @@ def test_pure_python_tfidf_rosetta_and_skeptic():
     assert 0.0 <= verdict.rigor_score <= 1.0
 
 
-def test_single_topic_radar_diversity_excludes_own_group():
+def test_domain_groups():
     from app.cross_domain.mechanisms import infer_domain_group
-    from app.cross_domain.models import DomainSignature
-    from app.cross_domain.radar import _select_guided_diverse_targets as _select_diverse_targets
 
     assert infer_domain_group("vector embeddings") == "computer_science"
     assert infer_domain_group("large language models") == "computer_science"
     assert infer_domain_group("CRISPR gene editing") == "life_sciences"
     assert infer_domain_group("solid-state batteries") == "energy"
 
-    sig = DomainSignature(
-        domain="vector embeddings",
-        paper_count=10,
-        mechanism_scores={
-            "sparse_representation": 0.9,
-            "memory_retrieval": 0.8,
-            "adaptive_plasticity": 0.6,
-        },
-    )
-    targets = _select_diverse_targets("vector embeddings", sig, [], max_results=5)
-    assert len(targets) >= 5
-    groups = [t["group"] for t in targets]
-    # Strict diversity: max 1 target per discipline group, and NEVER same group as seed!
-    assert len(groups) == len(set(groups))
-    assert "computer_science" not in groups
 
-
-def test_rules_specificity_rating_and_unique_names():
+def test_rules_specificity_and_rating():
     from app.cross_domain.models import MechanismMatch
-    from app.cross_domain.rules import compute_5_axis_rating, is_bridge_specific_enough, pick_unique_emergent_name
+    from app.cross_domain.rules import compute_5_axis_rating, is_bridge_specific_enough
 
     # Purely generic single-word overlap must fail specificity gate
     weak = [
@@ -231,7 +213,7 @@ def test_rules_specificity_rating_and_unique_names():
     passed, _ = is_bridge_specific_enough(weak, sem_score=0.05)
     assert not passed
 
-    # Specific multi-term match must pass and produce unique non-redundant names
+    # Specific multi-term match must pass
     strong = [
         MechanismMatch(
             mechanism_id="feedback_homeostasis",
@@ -248,10 +230,6 @@ def test_rules_specificity_rating_and_unique_names():
     ]
     passed2, _ = is_bridge_specific_enough(strong, sem_score=0.1)
     assert passed2
-
-    used_n, used_t = set(), set()
-    name = pick_unique_emergent_name("CRISPR", "control engineering", strong, used_n, used_t)
-    assert name.lower().count("control") <= 1
 
     rating = compute_5_axis_rating(strong, 0.8, 1.0, None, 1, True, True)
     assert rating["white_space"] == 0.5  # Neutral when unverified — never fake 1.0!
@@ -300,10 +278,9 @@ def test_health_and_validation_endpoints():
 
 def test_deterministic_mode_honors_none_provider(monkeypatch):
     import asyncio
-    from types import SimpleNamespace
     import httpx
     from app.cross_domain.critic import _try_llm_enhance
-    from app.cross_domain.radar import _optional_llm_polish_cards
+    from app.cross_domain.discovery_agents import open_llm_session
 
     monkeypatch.setenv("GEMINI_API_KEY", "should-not-be-used")
     monkeypatch.setenv("OPENAI_API_KEY", "should-not-be-used")
@@ -313,13 +290,5 @@ def test_deterministic_mode_honors_none_provider(monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", _boom)
 
-    dummy_card = SimpleNamespace(
-        id="poss_test",
-        target_domain="ecology",
-        shared_mechanisms=[],
-        seed_paper_title="A",
-        target_paper_title="B",
-        opportunity_score=0.7,
-    )
     assert asyncio.run(_try_llm_enhance("a", "b", [], [], [], 0, llm_provider="none")) is None
-    assert asyncio.run(_optional_llm_polish_cards("a", [dummy_card], llm_provider="none", llm_api_key=None)) is False
+    assert open_llm_session("none", None, budget_seconds=30) is None
