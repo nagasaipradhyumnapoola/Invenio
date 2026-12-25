@@ -3,6 +3,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import List, Optional
 import json
+import logging
 
 from app.core.rate_limit import limit_discovery
 from app.schemas.correlation import CorrelationRequest
@@ -15,6 +16,7 @@ from app.cross_domain.rediscovery import CASES, RediscoveryCase, RediscoveryResu
 from app.services.research import ResearchService
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 class ExploreTopicRequest(BaseModel):
@@ -64,10 +66,12 @@ async def explore_topic_stream(request: ExploreTopicRequest):
                 llm_provider=request.llm_provider,
                 llm_api_key=request.llm_api_key,
             ):
-                data = payload.model_dump() if hasattr(payload, "model_dump") else payload
-                yield f"event: {evt_type}\ndata: {json.dumps(data)}\n\n"
-        except Exception as e:
+                yield f"event: {evt_type}\ndata: {payload.model_dump_json()}\n\n"
+        except ValueError as e:
             yield f"event: error\ndata: {json.dumps({'detail': str(e)})}\n\n"
+        except Exception:
+            logger.exception("A discovery run failed")
+            yield f"event: error\ndata: {json.dumps({'detail': 'The search failed on our side. Please try again.'})}\n\n"
 
     return StreamingResponse(
         event_gen(),

@@ -1,103 +1,79 @@
-# Invenio — AI Research Operating System
+# Invenio
 
-> Connect scientific papers, datasets, repositories, patents, and natural phenomena to uncover research opportunities that traditional search cannot.
+Give Invenio one research topic. Five agents search other fields for the same problem, already solved there, and suggest what new field could grow from it.
 
-## Phase 1 — Architecture Foundation
+The idea comes from history: neural networks started when people working on learning machines looked at neuroscience. Invenio looks for the next connection like that, and shows the papers and the reasoning behind each suggestion.
 
-This repository is the Phase 1 foundation of Project Invenio. It contains the complete architectural skeleton with no business logic, no AI, and no databases — only clean, documented structure ready for multiple developers to build on independently.
+## The five agents
 
-## Repository Structure
+| Agent | What it does |
+|---|---|
+| Problem | Finds what your topic is stuck on |
+| Scouts | Search up to 16 other fields for papers on the same problem |
+| Translator | Maps the other field's concepts onto yours, and says where the comparison breaks |
+| Predictor | Proposes the new field, a first experiment, and a result that would prove it wrong |
+| Skeptic | Throws out what the papers cannot carry |
 
-```
-invenio/
-├── .github/          — CI/CD workflows and PR templates
-├── docs/             — Full project documentation
-├── frontend/         — React + Vite + TypeScript application
-├── backend/          — FastAPI Python backend
-├── nitro/            — NitroStack AI agent workspace
-├── shared/           — Cross-workspace types and constants
-├── scripts/          — Dev environment bootstrap
-└── tests/            — Integration test suites
-```
+The page shows each agent's reasoning while it works. Papers come from OpenAlex, Crossref, arXiv, Europe PMC and Wikipedia. When a source does not answer, the page says so; missing numbers are shown as unknown, never guessed.
 
-## Quick Start
+**Without an AI key** the agents follow fixed rules and make suggestions. **With a key** (Google Gemini or OpenAI, added in Settings) they write their own predictions.
 
-### Prerequisites
+## The time test
 
-- Node.js 20+
-- Python 3.11+
-- Git
+Pick a year and Invenio hides everything published later. If it still finds the field behind a real breakthrough, the evidence was there. The recorded score, without AI, is 5 of 6: it misses simulated annealing. The cases were picked by us, so read the score with care; the Time test page explains why.
 
-### Frontend Development
+## Run it on your computer
 
-```bash
-cd frontend
-npm install
-npm run dev
-# → http://localhost:3000
-```
-
-### Backend Development
-
-```bash
-cd backend
-python -m venv .venv
-.venv\Scripts\activate  # Windows
-pip install -r requirements.txt
-uvicorn app.main:app --reload
-# → http://localhost:8000
-# Docs → http://localhost:8000/api/docs
-```
-
-### Full Stack (Phase 2+)
+You need Node.js 20 or newer and Python 3.11 or newer.
 
 ```bash
 # Windows
-scripts\setup.ps1
+.\scripts\setup.ps1
 
-# Linux/Mac
+# Linux or Mac
 bash scripts/setup.sh
 ```
 
-## Documentation
+Then start both parts, each in its own terminal:
 
-| Document | Link |
+```bash
+cd backend
+.venv\Scripts\activate          # Linux or Mac: source .venv/bin/activate
+uvicorn app.main:app --reload   # http://localhost:8000, API pages at /api/docs
+```
+
+```bash
+cd frontend
+npm run dev                     # http://localhost:3000
+```
+
+Settings live in `.env` in the project folder; `.env.example` explains each one. Everything works with the defaults. The most useful one to add is a free `OPENALEX_API_KEY`: without it OpenAlex allows only a small number of searches a day, about a few runs.
+
+## Put it online
+
+`vercel.json` deploys both parts to Vercel as one project (leave Root Directory blank). Two things to know:
+
+- Connect an Upstash Redis store, so saved runs are shared between server instances. It provides `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+- **The API has no login.** Visitors use their own AI key. If you set `ALLOW_SERVER_LLM_KEYS=true`, any visitor can spend yours.
+
+A run takes under a minute without AI and up to about two minutes with it, depending on the model.
+
+## Check your changes
+
+```bash
+cd backend && pip install pytest && python -m pytest tests
+cd backend && python scripts/rediscovery.py   # the time test, uses the live paper sources
+cd frontend && npm run typecheck && npm run build
+```
+
+## Where things are
+
+| Folder | Holds |
 |---|---|
-| Vision | [docs/VISION.md](./docs/VISION.md) |
-| Architecture | [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) |
-| Development Phases | [docs/PHASES.md](./docs/PHASES.md) |
-| AI Agents | [docs/AGENTS.md](./docs/AGENTS.md) |
-| MCP Servers | [docs/MCP_SERVERS.md](./docs/MCP_SERVERS.md) |
-| API Reference | [docs/API.md](./docs/API.md) |
-| Coding Standards | [docs/CODING_STANDARDS.md](./docs/CODING_STANDARDS.md) |
-| Changelog | [docs/CHANGELOG.md](./docs/CHANGELOG.md) |
+| `backend/app/cross_domain/` | The five agents, the paper search, the year limit and the time test |
+| `backend/app/routers/` | The API addresses |
+| `backend/tests/` | Backend tests |
+| `frontend/src/` | The website |
+| `docs/` | [API](./docs/API.md), [coding standards](./docs/CODING_STANDARDS.md), and the original long-term plan |
 
-## Tech Stack
-
-| Layer | Technology |
-|---|---|
-| Frontend | React 19, Vite 5, TypeScript 5.5, TailwindCSS, shadcn/ui, Framer Motion |
-| Backend | FastAPI, Python 3.11+, Pydantic v2 |
-| Database | Supabase PostgreSQL |
-| Graph | Neo4j |
-| Cache | Redis |
-| AI | NitroStack MCP |
-| Testing | Vitest, Pytest |
-
-## Contributing
-
-1. Read [docs/CODING_STANDARDS.md](./docs/CODING_STANDARDS.md)
-2. Check [docs/PHASES.md](./docs/PHASES.md) to understand the current phase
-3. Create a branch: `feature/phase-2-your-feature`
-4. Open a PR with the PR template
-
-## Status
-
-- **Phase 1** ✅ — Architecture Foundation (current)
-- **Phase 2** 🔲 — Data Layer (planned)
-- **Phase 3** 🔲 — Knowledge Graph (planned)
-- **Phase 4** 🔲 — AI Agents (planned)
-
----
-
-*Invenio — AI Research Operating System — v0.1.0*
+The first plan for this project also included user accounts, PostgreSQL and Neo4j. Those are not built. `nitro/`, `shared/`, `backend/src/` and a few files in `backend/app/` are empty outlines from that plan.

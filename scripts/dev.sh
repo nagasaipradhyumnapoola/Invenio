@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Invenio — Start all development services
 # Phase 2: Add nitro agent servers
 echo "Starting Invenio development servers..."

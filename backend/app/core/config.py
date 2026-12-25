@@ -1,19 +1,27 @@
 """
 Configuration — app/core/config.py
 
-Phase 2: Activated. Reads from .env using pydantic-settings.
+Reads settings from the environment, or from a .env file in the project folder.
 All provider API settings live here.
 
 Environment variables → see .env.example in project root.
 """
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
-from typing import Literal
+import json
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+_BACKEND_DIR = Path(__file__).resolve().parents[2]
+# The later file wins, so backend/.env can override the project's
+ENV_FILES = (_BACKEND_DIR.parent / ".env", _BACKEND_DIR / ".env")
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=ENV_FILES,
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -26,7 +34,17 @@ class Settings(BaseSettings):
     API_V1_PREFIX: str = "/api/v1"
 
     # ── CORS ──────────────────────────────────────
-    CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://localhost:5173"]
+    # In the environment: addresses separated by commas, or a JSON list
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://localhost:5173"]
+
+    @field_validator("CORS_ORIGINS", mode="before")
+    @classmethod
+    def _split_origins(cls, value: Any) -> Any:
+        if not isinstance(value, str):
+            return value
+        if value.lstrip().startswith("["):
+            return json.loads(value)
+        return [origin.strip() for origin in value.split(",") if origin.strip()]
 
     # ── Research Provider Config ──────────────────
     # OpenAlex: polite pool requires an email for higher rate limits
@@ -45,7 +63,7 @@ class Settings(BaseSettings):
     # ── HTTP Client ───────────────────────────────
     # Timeout per provider request
     HTTP_TIMEOUT_SECONDS: float = 15.0
-    # Max results per provider per query (Phase 2 limit)
+    # Max results per provider per query 
     PROVIDER_MAX_RESULTS: int = 25
 
     # ── Storage ───────────────────────────────────
@@ -58,15 +76,18 @@ class Settings(BaseSettings):
     # ── Abuse protection ──────────────────────────
     # The API has no login: when True, any visitor can spend the server's LLM keys
     ALLOW_SERVER_LLM_KEYS: bool = False
+    GEMINI_API_KEY: str = ""
+    OPENAI_API_KEY: str = ""
+    # Any OpenAI-compatible server. Set here only, never by a visitor: a visitor who could
+    # choose the address could make this server call machines on its own network
+    OPENAI_BASE_URL: str = "https://api.openai.com/v1"
+    OPENAI_MODEL: str = "gpt-6-luna"
+    # How long a reasoning model may think; leave empty for models that do not reason
+    OPENAI_REASONING_EFFORT: str = "low"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
     # Requests per minute per visitor; 0 disables the limit
     RATE_LIMIT_DISCOVERY_PER_MINUTE: int = 10
     RATE_LIMIT_SEARCH_PER_MINUTE: int = 60
-
-    # ── Future phases ─────────────────────────────
-    # DATABASE_URL: str = ""
-    # NEO4J_URI: str = "bolt://localhost:7687"
-    # REDIS_URL: str = "redis://localhost:6379"
-    # SECRET_KEY: str = ""
 
 
 # Singleton — import from here everywhere

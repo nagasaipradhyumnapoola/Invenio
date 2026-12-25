@@ -1,6 +1,7 @@
 """The five discovery agents: problem, field scouts, translator, predictor, skeptic."""
 
 import asyncio
+import json
 
 import pytest
 
@@ -26,7 +27,8 @@ class FakeLLM:
     """Answers per agent name; None means that agent failed."""
 
     def __init__(self, answers):
-        self.answers, self.prompts = answers, {}
+        # By default the check for later ideas finds nothing
+        self.answers, self.prompts = {"historian": {"later": []}, **answers}, {}
 
     async def ask(self, agent, prompt):
         self.prompts[agent] = prompt
@@ -151,8 +153,8 @@ def test_prediction_needs_a_target_field_paper():
     item = {"card_id": "c1", "new_field": "Neural networks", "prediction": "p", "first_experiment": "e", "falsifier": "f"}
     good = FakeLLM({"predictor": {"items": [{**item, "paper_ids": ["n1"]}]}})
     seed_only = FakeLLM({"predictor": {"items": [{**item, "paper_ids": ["s1"]}]}})
-    assert asyncio.run(da.predict("ml", [_brief()], {}, 1955, good))["c1"].basis == "llm"
-    assert asyncio.run(da.predict("ml", [_brief()], {}, 1955, seed_only)) == {}
+    assert asyncio.run(da.predict("ml", [_brief()], 1955, good))["c1"].basis == "llm"
+    assert asyncio.run(da.predict("ml", [_brief()], 1955, seed_only)) == {}
 
 
 def test_rule_based_prediction_is_labelled_and_plain():
@@ -233,6 +235,7 @@ def test_radar_uses_all_five_llm_agents(monkeypatch):
             return {
                 "problem": {"needs": [{"statement": "Machines need rules by hand", "function": "adaptive_plasticity"}]},
                 "scout": {"fields": []},
+                "historian": {"later": []},
                 "translator": {"rows": [{"card_id": cid, "seed_concept": "adjustable weight", "field_concept": "synapse",
                                          "explanation": "both change", "where_it_breaks": "timing", "paper_ids": ["n1"]}]},
                 "predictor": {"items": [{"card_id": cid, "new_field": "Artificial nerve nets", "prediction": "Nets learn.",
@@ -244,7 +247,7 @@ def test_radar_uses_all_five_llm_agents(monkeypatch):
     engine, _ = _offline_radar(monkeypatch, llm)
     result = asyncio.run(engine.explore("machine learning", max_year=1955))
     card = result.possibilities[0]
-    assert set(llm.prompts) == {"problem", "scout", "translator", "predictor", "skeptic"}
+    assert set(llm.prompts) == {"problem", "translator", "predictor", "skeptic", "scout", "historian"}
     assert card.emergent_topic_name == "Artificial nerve nets"
     assert card.rosetta_stone[0].concept_b == "synapse"
     assert card.skeptic_verdict.verdict == "Weak Metaphor"
@@ -328,3 +331,91 @@ def test_fields_chosen_for_the_same_reason_are_explained_once():
     ]
     thoughts = reasoning.scouting(targets)
     assert [(t.text, t.because) for t in thoughts] == [("Search immunology and neuroscience.", "same"), ("Search ecology.", "other")]
+
+
+def test_a_silent_llm_is_not_reported_as_a_missing_key(monkeypatch):
+    def predictor_summary(llm):
+        result = _run_stream(_offline_radar(monkeypatch, llm))[-1][1]
+        return next(s for s in result.execution_chain if s.step_id == "predict").summary
+
+    assert "AI key" in predictor_summary(None)
+    failed = predictor_summary(FakeLLM({}))
+    assert "AI key" not in failed
+    assert "did not give a usable answer" in failed
+
+
+def test_a_refused_llm_call_logs_the_status_but_not_the_key(monkeypatch, caplog):
+    import httpx
+
+    async def _busy(*args, **kwargs):
+        request = httpx.Request("POST", "http://llm.test/v1/chat/completions")
+        raise httpx.HTTPStatusError("busy", request=request, response=httpx.Response(429, request=request))
+
+    monkeypatch.setattr(da, "complete_json", _busy)
+    session = da.LLMSession("openai", "secret-key", budget_seconds=30)
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(session.ask("translator", "hi")) is None
+    assert "429" in caplog.text
+    assert "secret-key" not in caplog.text
+
+
+def test_an_llm_field_does_not_push_out_the_known_field_of_the_same_discipline():
+    # What a real model answered for 1955
+    named = ["neurophysiology", "materials science", "vacuum tube technology", "radar technology", "phonetics", "music theory", "endocrinology"]
+    llm = FakeLLM({"scout": {"fields": [
+        {"field": f, "known_solution": "it adapts", "function": "adaptive_plasticity", "search_terms": f"{f} change"} for f in named
+    ]}})
+    functions = ["adaptive_plasticity", "signal_propagation", "sparse_representation", "feedback_homeostasis"]
+    frame = da.ProblemFrame(needs=[da.Need(statement=f, function=f) for f in functions])
+    targets = asyncio.run(da.scout_fields("machine learning", frame, [], [], 16, 1955, llm))
+    fields = [t.field for t in targets]
+    assert "neurophysiology" in fields
+    assert "neuroscience" in fields
+
+
+def test_a_known_field_named_by_the_llm_keeps_its_tested_search():
+    def query_for_neuroscience(llm):
+        targets = asyncio.run(da.scout_fields("machine learning", _frame(), [], [], 16, 1955, llm))
+        return next(t.query for t in targets if t.field == "neuroscience")
+
+    llm = FakeLLM({"scout": {"fields": [{
+        "field": "Neuroscience", "known_solution": "cells that fire together wire together",
+        "function": "adaptive_plasticity", "search_terms": "Hebbian rule",
+    }]}})
+    assert query_for_neuroscience(llm) == query_for_neuroscience(None)
+
+
+def test_the_skeptic_judges_the_papers_and_not_the_scouts_guess():
+    llm = FakeLLM({})
+    brief = _brief().model_copy(update={"question": "How can a system learn?", "known_solution": "Innate reflexes do it"})
+    asyncio.run(da.review("machine learning", [brief], {}, 1955, llm))
+    prompt = llm.prompts["skeptic"]
+    assert "How can a system learn?" in prompt
+    assert "Innate reflexes" not in prompt
+    # What the papers show is written before the verdict, so the verdict follows from it
+    assert prompt.index('"papers_show"') < prompt.index('"keep"')
+
+
+def test_the_skeptic_gets_the_question_behind_each_idea(monkeypatch):
+    llm = FakeLLM({})
+    engine, _ = _offline_radar(monkeypatch, llm)
+    asyncio.run(engine.explore("machine learning", max_year=1955))
+    assert da.FUNCTIONS["adaptive_plasticity"]["ask"] in llm.prompts["skeptic"]
+
+
+def test_the_agents_can_tell_which_papers_come_from_the_other_field():
+    brief = _brief()
+    shown = json.loads(da._briefs_json([brief]))[0]
+    assert {p["id"] for p in shown["papers_from_the_other_field"]} <= brief.target_ids
+    assert {p["id"] for p in shown["papers_from_the_topic"]} <= brief.seed_ids
+    assert shown["papers_from_the_other_field"]
+
+
+def test_every_need_gets_fields_searched_and_not_only_the_first():
+    functions = ["feedback_homeostasis", "immune_anomaly", "network_topology", "adaptive_plasticity"]
+    frame = da.ProblemFrame(needs=[da.Need(statement="x", function=f) for f in functions], basis="llm")
+    picked = asyncio.run(da.scout_fields("computer security", frame, [], [], 16, 1990, None))
+    assert "immunology" in {t.field for t in picked}
+    for function in functions:
+        assert any(t.function == function for t in picked), function
+    assert len(picked) == len({t.field for t in picked}) == 16

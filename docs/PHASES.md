@@ -1,5 +1,7 @@
 # Invenio — Development Phases
 
+> **This is the original long-term plan, not a description of what runs today.** For that, see the [README](../README.md).
+
 ## Roadmap Summary
 
 | Phase | Name | Focus | Status |

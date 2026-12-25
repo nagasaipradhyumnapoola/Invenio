@@ -1,4 +1,6 @@
-﻿# Invenio — MCP Servers
+# Invenio — MCP Servers
+
+> **This is the original long-term plan, not a description of what runs today.** For that, see the [README](../README.md).
 
 ## Overview
 
@@ -57,4 +59,3 @@ servers:
     cache_ttl: 300
 \\\
 
-See [AGENTS.md](./AGENTS.md) for individual agent tool specifications.

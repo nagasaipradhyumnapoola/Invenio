@@ -10,7 +10,27 @@ All API endpoints are prefixed with /api/v1/. The API follows REST conventions a
 
 **OpenAPI Schema:** http://localhost:8000/api/openapi.json
 
-## 3. Correlation Engine (Phase 3)
+## Discovery: the five agents
+
+### `POST /api/v1/correlation/explore/stream`
+Runs the five agents and streams their progress as server-sent events: `step` for each stage, with the agent's reasoning, then one `result`, or one `error`. `POST /api/v1/correlation/explore` returns only the result.
+
+```json
+{
+  "topic": "machine learning",
+  "max_year": 1955,
+  "llm_provider": "none"
+}
+```
+
+- `max_year` (optional): hide everything published later.
+- `llm_provider`: `none`, `gemini` or `openai`. With the last two, send the visitor's key as `llm_api_key`.
+- In the result, `null` counts mean the source did not answer. `source_warnings` says which part was limited and why.
+
+### `GET /api/v1/correlation/rediscovery/cases` and `POST /api/v1/correlation/rediscovery`
+The time test: lists the historical cases, and runs one of them by `case_id`.
+
+## Correlation Engine
 
 ### `GET /api/v1/correlation/graph`
 Discovers hidden relationships, gaps, and opportunities from a research query.
@@ -73,7 +93,7 @@ Discovers hidden relationships, gaps, and opportunities from a research query.
 }
 ```
 
-## 4. Workflow Engine (Phase 4)
+## Workflow Engine
 
 ### `POST /api/v1/workflow/run`
 Starts an asynchronous research pipeline.
@@ -127,7 +147,7 @@ Retrieves real-time node statuses and execution logs.
 }
 ```
 
-## 5. Workspace Engine (Phase 5)
+## Workspace Engine
 
 ### `POST /api/v1/workspace/generate`
 Generates a structured workspace from a completed workflow run.
@@ -189,99 +209,14 @@ Exports a workspace to a specified format.
 
 ---
 
-## Authentication (Phase 3)
-
-All protected endpoints require a Bearer token:
-
-\\\
-Authorization: Bearer <jwt_token>
-\\\
-
----
-
-## Endpoints (Phase 2)
-
-### Research
+## Datasets, repositories and papers
 
 | Method | Path | Description |
 |---|---|---|
-| GET | /research/papers | List papers with filters |
-| GET | /research/papers/{id} | Get paper detail |
-| GET | /research/search | Semantic search |
-| POST | /research/papers/import | Import from DOI |
+| GET | /research/search | Search papers in several sources |
+| GET | /research/datasets | Search datasets |
+| GET | /research/repositories | Search code repositories |
 
-### Datasets
+## Authentication and limits
 
-| Method | Path | Description |
-|---|---|---|
-| GET | /datasets | List datasets |
-| GET | /datasets/{id} | Get dataset detail |
-| GET | /datasets/search | Search datasets |
-
-### Repositories
-
-| Method | Path | Description |
-|---|---|---|
-| GET | /repositories | List repositories |
-| GET | /repositories/{id} | Get repository detail |
-| GET | /repositories/search | Search repositories |
-
-### Knowledge Graph
-
-| Method | Path | Description |
-|---|---|---|
-| GET | /graph/entities | List entities |
-| GET | /graph/entities/{id}/neighbors | Get entity neighbors |
-| GET | /graph/path | Find path between entities |
-| GET | /graph/subgraph | Get subgraph |
-
-### Evidence
-
-| Method | Path | Description |
-|---|---|---|
-| GET | /evidence | List evidence items |
-| GET | /evidence/{id} | Get evidence detail |
-| GET | /evidence/chains | Get evidence chains |
-
-### Reports
-
-| Method | Path | Description |
-|---|---|---|
-| GET | /reports | List reports |
-| GET | /reports/{id} | Get report detail |
-| POST | /reports | Create new report |
-| PUT | /reports/{id} | Update report |
-| DELETE | /reports/{id} | Delete report |
-
----
-
-## Standard Response Format
-
-### Success
-
-\\\json
-{
-  "data": { ... },
-  "meta": {
-    "page": 1,
-    "page_size": 20,
-    "total": 150
-  }
-}
-\\\
-
-### Error
-
-\\\json
-{
-  "detail": "Error message",
-  "status_code": 404,
-  "timestamp": "2024-01-01T00:00:00Z"
-}
-\\\
-
----
-
-## Phase 1 Status
-
-Phase 1 implements only the /health endpoint. All domain endpoints are planned for Phase 2.
+There is no login. Each visitor may start a limited number of discoveries and searches per minute; above that the API answers `429` with a `Retry-After` header. Errors have the form `{"detail": "message"}`.

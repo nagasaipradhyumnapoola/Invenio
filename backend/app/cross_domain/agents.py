@@ -22,7 +22,7 @@ from collections import Counter
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.core.config import settings
-from app.core.http_client import get_http_client
+from app.core.http_client import SourcePaused, get_http_client
 from app.correlation.models import Evidence, GraphEdge, GraphNode, ResearchGap
 from app.cross_domain.mechanisms import (
     DOMAIN_ATLAS,
@@ -214,6 +214,8 @@ async def fetch_intersection_trend(query: str, max_year: Optional[int] = None) -
             trimmed = points[-20:]
             _TREND_CACHE.set(key, trimmed)
             return trimmed
+    except SourcePaused:
+        pass  # already known and shown as a warning
     except Exception as e:
         logger.warning(f"OpenAlex trend lookup failed for '{query}': {e}")
     return []
@@ -437,6 +439,8 @@ class DomainScoutAgent:
                     )
                     if len(found) >= 3:
                         break
+            except SourcePaused:
+                pass  # already known and shown as a warning
             except Exception as e:
                 logger.warning(f"Swanson pivot failed for '{b_term}': {e}")
             return found

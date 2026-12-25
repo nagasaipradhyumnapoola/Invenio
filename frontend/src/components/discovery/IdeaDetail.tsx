@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { OutLink } from '@/components/ui/kit'
+import { useSessionStore } from '@/store/useSessionStore'
 import { Eclipse } from './Eclipse'
 import { TrendSparkline } from './TrendSparkline'
 import { capitalise, plainVerdict, type Discovery, type DiscoveryPaper, type Idea } from './types'
@@ -40,6 +41,7 @@ export function IdeaDetail({ idea, discovery }: { idea: Idea; discovery: Discove
   const topic = discovery.seed_topic
   const made = idea.prediction
   const verdict = idea.skeptic_verdict
+  const hasKey = useSessionStore((s) => s.llmProvider !== 'none' && Boolean(s.llmApiKey))
   const guessed = made?.basis !== 'llm'
   return (
     <article className="min-w-0 space-y-8">
@@ -62,7 +64,7 @@ export function IdeaDetail({ idea, discovery }: { idea: Idea; discovery: Discove
           <h3 className="text-2xl">{guessed ? 'A direction to try' : 'What could grow here'}</h3>
           <p className="mt-2 text-lg leading-relaxed">
             {guessed
-              ? `Borrow how ${idea.target_domain} answers this, and rebuild it inside ${topic}. This is a rule-based suggestion. Add an AI key in Settings for a real prediction.`
+              ? `Borrow how ${idea.target_domain} answers this, and rebuild it inside ${topic}. This is a rule-based suggestion. ${hasKey ? 'The AI did not give a usable answer this time.' : 'Add an AI key in Settings for a real prediction.'}`
               : made.prediction}
           </p>
           <div className="mt-6 grid gap-6 sm:grid-cols-2">

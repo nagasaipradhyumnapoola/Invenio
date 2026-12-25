@@ -1,6 +1,7 @@
 """Visitors must not spend the server's LLM key or flood the expensive endpoints."""
 
 import asyncio
+import json
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -48,7 +49,7 @@ def test_gemini_key_is_never_placed_in_the_url(caplog):
         seen["url"], seen["key"] = str(request.url), request.headers.get("x-goog-api-key")
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": '{"a": 1}'}]}}]})
 
-    result = asyncio.run(llm_access.complete_json("gemini", "secret", "hi", 0.2, transport=httpx.MockTransport(_server)))
+    result = asyncio.run(llm_access.complete_json("gemini", "secret", "hi", transport=httpx.MockTransport(_server)))
     assert result == {"a": 1}
     assert "secret" not in seen["url"]
     assert seen["key"] == "secret"
@@ -71,3 +72,44 @@ def test_repeated_discovery_requests_are_rate_limited(monkeypatch):
     assert [r.status_code for r in responses] == [400, 400, 429]
     assert int(responses[-1].headers["retry-after"]) > 0
     assert polling.status_code == 404
+
+
+def test_openai_requests_go_to_the_address_and_model_the_server_owner_set(monkeypatch):
+    import httpx
+    from app.cross_domain import llm_access
+
+    monkeypatch.setattr(settings, "OPENAI_BASE_URL", "http://127.0.0.1:9/v1/", raising=False)
+    monkeypatch.setattr(settings, "OPENAI_MODEL", "auto", raising=False)
+    seen = {}
+
+    def _server(request):
+        seen["url"], seen["body"] = str(request.url), json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": 1}'}}]})
+
+    result = asyncio.run(llm_access.complete_json("openai", "secret", "hi", transport=httpx.MockTransport(_server)))
+    assert result == {"a": 1}
+    assert seen["url"] == "http://127.0.0.1:9/v1/chat/completions"
+    assert seen["body"]["model"] == "auto"
+
+
+@pytest.mark.parametrize("provider", ["gemini", "openai"])
+def test_requests_suit_the_current_models(provider):
+    """Gemini 2.0 is shut down, and newer models of both providers refuse a custom temperature."""
+    import httpx
+
+    from app.cross_domain import llm_access
+
+    seen = []
+
+    def _server(request):
+        seen.append(request)
+        text = '{"ok": true}'
+        return httpx.Response(200, json={
+            "candidates": [{"content": {"parts": [{"text": text}]}}], "choices": [{"message": {"content": text}}],
+        })
+
+    asyncio.run(llm_access.complete_json(provider, "secret", "hi", transport=httpx.MockTransport(_server)))
+    assert b"temperature" not in seen[0].content
+    if provider == "gemini":
+        assert llm_access.settings.GEMINI_MODEL in seen[0].url.path
+        assert "2.0" not in llm_access.settings.GEMINI_MODEL

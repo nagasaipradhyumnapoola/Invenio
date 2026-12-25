@@ -10,6 +10,7 @@ import logging
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.cross_domain.llm_access import complete_json, resolve_llm
+from app.cross_domain.year_limit import after_cutoff, historian_prompt, later_ideas, lines_after_cutoff, year_rule
 from app.cross_domain.models import (
     CrossDomainBridge,
     LimitationMethodPair,
@@ -190,6 +191,7 @@ async def _try_llm_enhance(
     intersection_count: Optional[int],
     llm_provider: Optional[str] = None,
     llm_api_key: Optional[str] = None,
+    max_year: Optional[int] = None,
 ) -> Optional[Tuple[List[RosettaRow], SkepticVerdict]]:
     """
     Optional LLM upgrade for rich Rosetta Stone mappings + Skeptic Critique.
@@ -222,13 +224,29 @@ async def _try_llm_enhance(
         '  "skeptic_verdict": {"verdict": "Strong Isomorphism"|"Promising — Needs Test"|"Weak Metaphor", '
         '"rigor_score": float(0-1), "critiques": [str], "strengths": [str], "required_validations": [str]}.\n'
         "Be intellectually honest: explicitly highlight where the analogy breaks down.\n"
-        f"EVIDENCE:\n{json.dumps(context)}"
+        f"{year_rule(max_year)}EVIDENCE:\n{json.dumps(context)}"
     )
 
     try:
-        parsed = await complete_json(provider, api_key, prompt, temperature=0.2)
-        rosetta = [RosettaRow(**r) for r in parsed.get("rosetta_stone", [])[:6]]
+        parsed = await complete_json(provider, api_key, prompt)
+
+        def of_the_period(lines: List[str]) -> List[str]:
+            return [line for line in lines if not later_ideas(line, max_year, domain_a, domain_b)]
+
+        rows = [r for r in parsed.get("rosetta_stone", [])[:6] if not after_cutoff(r, max_year, domain_a, domain_b)]
         sv_data = parsed.get("skeptic_verdict", {})
+        if max_year:
+            parts = ("critiques", "strengths", "required_validations")
+            remarks = [(part, text) for part in parts for text in of_the_period(sv_data.get(part, []))]
+            check = historian_prompt([*rows, *({part: text} for part, text in remarks)], max_year, f"{domain_a}' or '{domain_b}")
+            later = lines_after_cutoff(await complete_json(provider, api_key, check), max_year)
+            if later is None:
+                raise ValueError("nothing could check the answer for later ideas")
+            remarks = [remark for i, remark in enumerate(remarks, start=len(rows)) if i not in later]
+            for part in parts:
+                sv_data[part] = [text for name, text in remarks if name == part]
+            rows = [r for i, r in enumerate(rows) if i not in later]
+        rosetta = [RosettaRow(**r) for r in rows]
         verdict = SkepticVerdict(
             verdict=sv_data.get("verdict", "Promising — Needs Test"),
             rigor_score=max(0.1, min(0.99, float(sv_data.get("rigor_score", 0.6)))),
@@ -262,6 +280,7 @@ class SkepticCriticAgent:
         papers_b: List[Paper],
         llm_provider: Optional[str] = None,
         llm_api_key: Optional[str] = None,
+        max_year: Optional[int] = None,
     ) -> Tuple[List[RosettaRow], SkepticVerdict, bool]:
         llm_res = await _try_llm_enhance(
             domain_a=domain_a,
@@ -272,6 +291,7 @@ class SkepticCriticAgent:
             intersection_count=intersection_count,
             llm_provider=llm_provider,
             llm_api_key=llm_api_key,
+            max_year=max_year,
         )
         if llm_res:
             rosetta, verdict = llm_res

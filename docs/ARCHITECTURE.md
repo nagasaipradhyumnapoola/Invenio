@@ -1,5 +1,7 @@
 # Invenio — Architecture
 
+> **This is the original long-term plan, not a description of what runs today.** For that, see the [README](../README.md).
+
 ## Overview
 
 Invenio is a multi-layer system built around a knowledge graph at its core. The architecture is designed for horizontal scalability, independent deployability of modules, and AI-first data pipelines.

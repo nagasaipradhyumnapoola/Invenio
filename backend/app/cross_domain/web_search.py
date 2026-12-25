@@ -30,6 +30,10 @@ logger = logging.getLogger(__name__)
 _GUIDED_CACHE = TTLCache(ttl_seconds=1200, max_size=256)
 _WIKI_CACHE = TTLCache(ttl_seconds=3600, max_size=256)
 _oa_provider = OpenAlexProvider()
+ARXIV_FIRST_YEAR = 1991
+# One slow source must not hold up the others
+_SLOWEST_SOURCE_SECONDS = 10.0
+CROSSREF_PAUSE_SECONDS = 1.0
 # Crossref allows three requests at a time in its polite pool
 _crossref_slots = asyncio.Semaphore(3)
 
@@ -246,6 +250,8 @@ async def search_europepmc(query: str, limit: int = 10, max_year: Optional[int] 
 
 async def search_arxiv_safe(query: str, limit: int = 8, max_year: Optional[int] = None) -> List[Paper]:
     """Direct polite arXiv Atom search with zero retry storms on 429."""
+    if max_year and max_year < ARXIV_FIRST_YEAR:
+        return []
     client = get_http_client()
     encoded = urllib.parse.quote(query)
     url = f"{settings.ARXIV_BASE_URL}/query?search_query=all:{encoded}&start=0&max_results={limit}"
@@ -348,16 +354,21 @@ async def search_crossref_safe(query: str, limit: int = 12, max_year: Optional[i
     filters = ["type:journal-article", f"until-pub-date:{int(max_year)}" if max_year else "has-abstract:true"]
     try:
         async with _crossref_slots:
-            resp = await get_http_client().get(
-                f"{settings.CROSSREF_BASE_URL}/works",
-                params={
-                    "query.bibliographic": query,
-                    "filter": ",".join(filters),
-                    "rows": limit,
-                    "select": "DOI,title,abstract,author,issued,container-title,is-referenced-by-count",
-                    "mailto": settings.CROSSREF_MAILTO,
-                },
-            )
+            for attempt in range(2):
+                resp = await get_http_client().get(
+                    f"{settings.CROSSREF_BASE_URL}/works",
+                    params={
+                        "query.bibliographic": query,
+                        "filter": ",".join(filters),
+                        "rows": limit,
+                        "select": "DOI,title,abstract,author,issued,container-title,is-referenced-by-count",
+                        "mailto": settings.CROSSREF_MAILTO,
+                    },
+                )
+                if resp.status_code != 429 or attempt:
+                    break
+                # Wait while holding the slot, or the next request runs into the same refusal
+                await asyncio.sleep(CROSSREF_PAUSE_SECONDS)
         if resp.status_code != 200:
             return []
         papers: List[Paper] = []
@@ -401,7 +412,7 @@ async def guided_multi_source_search(
     Returns (ranked_papers, openalex_total_or_None, source_counts_dict).
     Never invents fake counts on HTTP 429!
     """
-    key = f"{query.lower().strip()}|lim={limit}|y={max_year or 'all'}"
+    key = f"{query.lower().strip()}|lim={limit}|y={max_year or 'all'}|crossref={use_crossref}"
     cached = _GUIDED_CACHE.get(key)
     if cached is not None:
         return cached
@@ -413,7 +424,9 @@ async def guided_multi_source_search(
     ]
     if max_year and use_crossref:
         tasks.append(search_crossref_safe(query, limit=limit, max_year=max_year))
-    epmc_res, arxiv_res, oa_res, *crossref_res = await asyncio.gather(*tasks, return_exceptions=True)
+    epmc_res, arxiv_res, oa_res, *crossref_res = await asyncio.gather(
+        *(asyncio.wait_for(t, _SLOWEST_SOURCE_SECONDS) for t in tasks), return_exceptions=True
+    )
 
     epmc_papers = epmc_res if isinstance(epmc_res, list) else []
     arxiv_papers = arxiv_res if isinstance(arxiv_res, list) else []

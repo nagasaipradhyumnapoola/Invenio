@@ -121,6 +121,7 @@ class CrossDomainOrchestrator:
             papers_b=papers_b,
             llm_provider=llm_provider,
             llm_api_key=llm_api_key,
+            max_year=max_year,
         )
 
         summary_metrics = {

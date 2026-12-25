@@ -25,7 +25,10 @@ def resolve_llm(provider: Optional[str], visitor_key: Optional[str]) -> Optional
     if not settings.ALLOW_SERVER_LLM_KEYS:
         return None
 
-    server_keys = {"gemini": os.getenv("GEMINI_API_KEY"), "openai": os.getenv("OPENAI_API_KEY")}
+    server_keys = {
+        "gemini": os.getenv("GEMINI_API_KEY") or settings.GEMINI_API_KEY,
+        "openai": os.getenv("OPENAI_API_KEY") or settings.OPENAI_API_KEY,
+    }
     for candidate in (provider, "gemini", "openai"):
         if server_keys.get(candidate):
             return candidate, server_keys[candidate]
@@ -36,32 +39,34 @@ async def complete_json(
     provider: str,
     api_key: str,
     prompt: str,
-    temperature: float,
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> Dict[str, Any]:
-    """Send one prompt and parse the JSON reply. Raises on any HTTP or parse failure."""
-    async with httpx.AsyncClient(timeout=20.0, transport=transport) as client:
+    """Send one prompt and parse the JSON reply. Raises on any HTTP or parse failure.
+
+    No temperature is sent: current Gemini and OpenAI models refuse or ignore it.
+    """
+    async with httpx.AsyncClient(timeout=30.0, transport=transport) as client:
         if provider == "gemini":
             # Key goes in a header: httpx errors include the URL and are logged.
             resp = await client.post(
-                "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+                f"https://generativelanguage.googleapis.com/v1beta/models/{settings.GEMINI_MODEL}:generateContent",
                 headers={"x-goog-api-key": api_key},
                 json={
                     "contents": [{"parts": [{"text": prompt}]}],
-                    "generationConfig": {"responseMimeType": "application/json", "temperature": temperature},
+                    "generationConfig": {"responseMimeType": "application/json"},
                 },
             )
             resp.raise_for_status()
             raw = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
         else:
             resp = await client.post(
-                "https://api.openai.com/v1/chat/completions",
+                f"{settings.OPENAI_BASE_URL.rstrip('/')}/chat/completions",
                 headers={"Authorization": f"Bearer {api_key}"},
                 json={
-                    "model": "gpt-4o-mini",
-                    "temperature": temperature,
+                    "model": settings.OPENAI_MODEL,
                     "response_format": {"type": "json_object"},
                     "messages": [{"role": "user", "content": prompt}],
+                    **({"reasoning_effort": settings.OPENAI_REASONING_EFFORT} if settings.OPENAI_REASONING_EFFORT else {}),
                 },
             )
             resp.raise_for_status()

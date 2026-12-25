@@ -23,7 +23,6 @@ from typing import Any, AsyncGenerator, Dict, List, Literal, Optional, Set, Tupl
 
 from pydantic import BaseModel, Field
 
-from app.core.store import is_serverless
 from app.cross_domain.agents import (
     DomainScoutAgent,
     EvidenceNoveltyAgent,
@@ -182,6 +181,21 @@ def card_id(seed: str, field: str) -> str:
     return "poss_" + hashlib.sha1(f"{seed.lower()}:{field.lower()}".encode("utf-8")).hexdigest()[:8]
 
 
+class RunLimits(BaseModel):
+    """Seconds. All but least_search and per_call count from the start of the run."""
+    before_search: float  # the problem and scout agents stop here
+    search: float  # fields still being searched are left out here
+    least_search: float  # but the search always gets this long
+    total: float  # the last agents stop here
+    skeptic: float = 0  # but the translator and predictor leave the skeptic this long
+    per_call: float  # longest wait for one AI answer
+
+
+def run_limits() -> RunLimits:
+    # The host stops a request at maxDuration in vercel.json, which must stay well above the total
+    return RunLimits(before_search=45, search=65, least_search=25, total=130, skeptic=25, per_call=25)
+
+
 class InterdisciplinaryRadar:
     """Rule-guided, multi-source single-topic discovery radar with live chain events."""
 
@@ -207,8 +221,10 @@ class InterdisciplinaryRadar:
 
         chain: List[ChainStepEvent] = []
         basis: Dict[str, Basis] = {}
-        # Vercel stops a request at 60 seconds, so leave room for the searches.
-        llm = open_llm_session(llm_provider, llm_api_key, budget_seconds=45 if is_serverless() else 120)
+        limits, started = run_limits(), time.monotonic()
+        llm = open_llm_session(llm_provider, llm_api_key, budget_seconds=limits.total, per_call_seconds=limits.per_call)
+        if llm:
+            llm.stage_deadline = started + limits.before_search
 
         def emit_done(step: ChainStepEvent) -> Tuple[str, ChainStepEvent]:
             chain.append(step)
@@ -262,6 +278,8 @@ class InterdisciplinaryRadar:
         # ── Problem agent ──────────────────────────────────────────
         t1 = time.time()
         yield ("step", ChainStepEvent(step_id="frame_problem", title="Problem agent: finding what the topic is stuck on", status="running"))
+        # The bridges need only the topic's papers, so look them up while the problem agent thinks
+        bridges_task = asyncio.create_task(self.scout.discover_swanson_bridges(seed, sig_seed, max_year=max_year, limit=5))
         frame = await frame_problem(seed, seed_papers, seed_limitations, sig_seed, max_year, llm)
         basis["problem"] = frame.basis
         yield emit_done(
@@ -282,7 +300,7 @@ class InterdisciplinaryRadar:
         yield ("step", ChainStepEvent(step_id="plan_search", title="Field scouts: choosing who may already solve it", status="running"))
 
         swanson_res, wiki_links_res = await asyncio.gather(
-            self.scout.discover_swanson_bridges(seed, sig_seed, max_year=max_year, limit=5),
+            bridges_task,
             fetch_wikipedia_links(seed, limit=12) if not max_year else asyncio.sleep(0, result=[]),
             return_exceptions=True,
         )
@@ -308,30 +326,38 @@ class InterdisciplinaryRadar:
         t2 = time.time()
         yield ("step", ChainStepEvent(step_id="guided_search", title="Searching every field in parallel", status="running"))
 
-        sem = asyncio.Semaphore(4)
+        sem = asyncio.Semaphore(6)
+        search_ends = max(started + limits.search, time.monotonic() + limits.least_search)
         fetched_bundles: List[Dict[str, Any]] = []
 
         async def _fetch_target(tgt: FieldTarget) -> Optional[Dict[str, Any]]:
             td = tgt.field
             guided_q = tgt.query
             async with sem:
-                t_res, i_res, t_wiki, trend = await asyncio.gather(
-                    guided_multi_source_search(guided_q, limit=10, max_year=max_year),
+                t_res, i_res, t_wiki = await asyncio.gather(
+                    guided_multi_source_search(guided_q, limit=10, max_year=max_year, use_crossref=False),
                     guided_multi_source_search(f"{seed} {td}", limit=5, max_year=max_year, use_crossref=False),
                     fetch_wikipedia_summary(td) if not max_year else asyncio.sleep(0),
-                    fetch_intersection_trend(f"{seed} {td}", max_year=max_year),
                     return_exceptions=True,
                 )
                 if isinstance(t_res, tuple):
                     t_papers, _, t_src = t_res
                 else:
                     t_papers, t_src = [], {}
-                # Broaden once if too few of the papers are about this field and what it solves
+                # Look wider once if too few of the papers are about this field and what it solves.
+                # Crossref is slow and allows few requests, so only fields that need it wait for it.
                 if len(solving_papers(tgt.function, on_field_papers(tgt, t_papers, max_year), seed)) < 2:
-                    fb = await guided_multi_source_search(field_name(td, max_year), limit=20, max_year=max_year)
-                    known_ids = {p.id for p in t_papers}
-                    t_papers = t_papers + [p for p in fb[0] if p.id not in known_ids]
-                    t_src = fb[2]
+                    try:
+                        fb = await asyncio.wait_for(
+                            guided_multi_source_search(field_name(td, max_year), limit=20, max_year=max_year),
+                            timeout=max(0.0, search_ends - time.monotonic() - 0.2),
+                        )
+                    except TimeoutError:
+                        pass  # keep what the first search found
+                    else:
+                        known_ids = {p.id for p in t_papers}
+                        t_papers = t_papers + [p for p in fb[0] if p.id not in known_ids]
+                        t_src = fb[2]
 
                 if isinstance(i_res, tuple):
                     i_papers, oa_inter_count, _ = i_res
@@ -346,16 +372,17 @@ class InterdisciplinaryRadar:
                     "inter_papers": i_papers,
                     "inter_count": oa_inter_count,  # None when OpenAlex didn't respond!
                     "wiki": t_wiki if isinstance(t_wiki, dict) else None,
-                    "trend": trend if isinstance(trend, list) else [],
                 }
 
         # Report each field as soon as its papers arrive, so the wait shows real work
         search_thoughts: List[reasoning.Thought] = []
         tasks = [asyncio.create_task(_fetch_target(t)) for t in targets]
         try:
-            for finished in asyncio.as_completed(tasks):
+            for finished in asyncio.as_completed(tasks, timeout=max(0.0, search_ends - time.monotonic())):
                 try:
                     b = await finished
+                except TimeoutError:
+                    break
                 except Exception as e:
                     logger.warning(f"A field search failed: {e}")
                     continue
@@ -368,7 +395,8 @@ class InterdisciplinaryRadar:
             for task in tasks:
                 task.cancel()
         # Back in the scouts' order, so ties in the ranking do not depend on network speed
-        fetched_bundles += [t.result() for t in tasks if not t.cancelled() and not t.exception()]
+        fetched_bundles += [t.result() for t in tasks if t.done() and not t.cancelled() and not t.exception()]
+        searched_fields = {b["target"].field for b in fetched_bundles}
 
         total_t_papers = sum(len(b["target_papers"]) for b in fetched_bundles)
         wiki_hits = sum(1 for b in fetched_bundles if b["wiki"])
@@ -399,8 +427,12 @@ class InterdisciplinaryRadar:
         seed_titles = {p.title.lower().strip() for p in seed_papers}
 
         candidate_cards: List[PossibilityCard] = []
-        rejected: List[Dict[str, str]] = []
+        rejected: List[Dict[str, str]] = [
+            {"domain": t.field, "reason": "Its search did not finish in time, so it was not judged."}
+            for t in targets if t.field not in searched_fields
+        ]
         keep_thoughts: Dict[str, reasoning.Thought] = {}
+        questions: Dict[str, str] = {}
 
         for bundle in fetched_bundles:
             tgt = bundle["target"]
@@ -549,6 +581,7 @@ class InterdisciplinaryRadar:
             top_ta = top_m.matched_terms_a[:3] if top_m else []
             top_tb = top_m.matched_terms_b[:3] if top_m else []
             lens_id = tgt.lens
+            questions[card_id(seed, td)] = FUNCTIONS[tgt.function]["ask"]
             keep_thoughts[td] = reasoning.kept(tgt, need, evidence, len(t_list), opp_score)
             candidate_cards.append(
                 PossibilityCard(
@@ -580,7 +613,6 @@ class InterdisciplinaryRadar:
                     rosetta_stone=rosetta,
                     skeptic_verdict=verdict,
                     shared_citations=shared_cits,
-                    intersection_trend=bundle["trend"],
                     wiki_context=bundle["wiki"],
                     seed_excerpt=_best_excerpt(best_pa.abstract or best_pa.title, top_ta) if best_pa else "",
                     seed_paper_title=best_pa.title if best_pa else "",
@@ -600,6 +632,13 @@ class InterdisciplinaryRadar:
         for rej in rejected:
             step4_details.append(f"Rejected {rej['domain'].title()}: {rej['reason']}")
 
+        # Only for the ideas shown: without a key, OpenAlex allows about 100 searches a day
+        trends_task = asyncio.gather(
+            *(asyncio.wait_for(fetch_intersection_trend(f"{seed} {c.target_domain}", max_year=max_year), 10) for c in cards),
+            return_exceptions=True,
+        )
+        trend_cards = list(cards)
+
         yield emit_done(
             ChainStepEvent(
                 step_id="score_and_prune",
@@ -617,7 +656,7 @@ class InterdisciplinaryRadar:
         seed_ids_cited = {p.id for p in seed_papers[:2]}
         briefs = [
             CardBrief(
-                id=c.id, field=c.target_domain, problem=c.problem_solved, known_solution=c.known_solution,
+                id=c.id, field=c.target_domain, problem=c.problem_solved, question=questions[c.id], known_solution=c.known_solution,
                 seed_ids=seed_ids_cited, target_ids={p.id for p in c.target_papers[:4]},
                 papers=c.target_papers[:4] + seed_papers[:2],
             )
@@ -625,10 +664,15 @@ class InterdisciplinaryRadar:
         ]
         by_id = {c.id: c for c in cards}
 
+        if llm:
+            llm.stage_deadline = started + limits.total - limits.skeptic
         t4 = time.time()
         title = "Translator agent: mapping concepts between fields"
         yield ("step", ChainStepEvent(step_id="translate", title=title, status="running"))
-        translations = await translate(seed, briefs, max_year, llm)
+        # Both only need the evidence, so they work at the same time
+        translation_task = asyncio.create_task(translate(seed, briefs, max_year, llm))
+        prediction_task = asyncio.create_task(predict(seed, briefs, max_year, llm))
+        translations = await translation_task
         basis["translator"] = "llm" if translations else "rules"
         for cid, rows in translations.items():
             by_id[cid].rosetta_stone = rows
@@ -646,7 +690,7 @@ class InterdisciplinaryRadar:
         t4 = time.time()
         title = "Predictor agent: imagining the new field"
         yield ("step", ChainStepEvent(step_id="predict", title=title, status="running"))
-        predictions = await predict(seed, briefs, translations, max_year, llm)
+        predictions = await prediction_task
         basis["predictor"] = "llm" if predictions else "rules"
         for cid, made in predictions.items():
             card = by_id[cid]
@@ -654,10 +698,16 @@ class InterdisciplinaryRadar:
             card.emergent_topic_name = made.new_field
             card.what_it_could_become = made.prediction
             card.potential_applications = [made.first_experiment]
+        if predictions:
+            summary = f"{len(predictions)} predictions"
+        elif llm:
+            summary = "The AI did not give a usable answer, so these are rule-based suggestions"
+        else:
+            summary = "Rule-based suggestions (add an AI key for predictions)"
         yield emit_done(
             ChainStepEvent(
                 step_id="predict", title=title, status="done",
-                summary=f"{len(predictions)} predictions" if predictions else "Rule-based suggestions (add an LLM key for predictions)",
+                summary=summary,
                 details=[f"{c.target_domain.title()}: {c.emergent_topic_name}" for c in cards],
                 thoughts=reasoning.predicting(cards),
                 basis=basis["predictor"],
@@ -668,6 +718,8 @@ class InterdisciplinaryRadar:
         t4 = time.time()
         title = "Skeptic agent: trying to break each idea"
         yield ("step", ChainStepEvent(step_id="skeptic", title=title, status="running"))
+        if llm:
+            llm.stage_deadline = None
         reviews = await review(seed, briefs, predictions, max_year, llm)
         basis["skeptic"] = "llm" if reviews else "rules"
         thrown_out: List[str] = []
@@ -699,6 +751,8 @@ class InterdisciplinaryRadar:
                 duration_ms=int((time.time() - t4) * 1000),
             )
         )
+        for card, trend in zip(trend_cards, await trends_task):
+            card.intersection_trend = trend if isinstance(trend, list) else []
         llm_enhanced = "llm" in basis.values()
 
         nodes: List[RadarNode] = [
@@ -775,10 +829,12 @@ class InterdisciplinaryRadar:
                 llm_enhanced=llm_enhanced,
                 problem_frame=frame,
                 agent_basis=basis,
-                source_warnings=[
+                source_warnings=([
                     "OpenAlex did not answer, most likely because its free daily limit is used up. "
                     "Results come from the other sources, and counts of existing work are unknown."
-                ] if openalex_total is None else [],
+                ] if openalex_total is None else []) + (
+                    [f"The AI could not do every step, so some are rule-based. {llm.trouble}"] if getattr(llm, "trouble", None) else []
+                ),
                 summary=summary,
             ),
         )

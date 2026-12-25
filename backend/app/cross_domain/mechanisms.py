@@ -70,7 +70,7 @@ MECHANISMS: Dict[str, Dict] = {
     },
     "network_topology": {
         "label": "Graph Topology & Connectivity",
-        "description": "Structure of hubs, clusters, small-world paths, and modular communities governing function.",
+        "description": "Structure of hubs, clusters, short paths, and modular communities governing function.",
         "terms": [
             "graph", "topology", "network", "small-world", "scale-free", "hub",
             "connectome", "connectivity", "centrality", "modularity", "cluster",
