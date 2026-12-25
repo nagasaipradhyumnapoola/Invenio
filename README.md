@@ -6,9 +6,9 @@ Scientific knowledge is scattered across papers, datasets, patents and code repo
 
 ## What We Are Building
 
-Invenio is a proposed AI research workspace that helps researchers connect information across scientific sources, explore related discoveries and identify possible research opportunities that conventional search may miss.
+Invenio is an AI research workspace that helps researchers connect information across scientific sources, explore related discoveries and identify possible research opportunities that conventional search may miss.
 
-**Status:** Early development foundation; the complete research product has not been implemented.
+**Status:** Working prototype. Five agents search other fields and suggest new ones; user accounts and databases are not built yet.
 
 ## Run it on your computer
 
