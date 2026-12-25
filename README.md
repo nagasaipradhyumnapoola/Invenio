@@ -1,26 +1,14 @@
 # Invenio
 
-Give Invenio one research topic. Five agents search other fields for the same problem, already solved there, and suggest what new field could grow from it.
+## The Problem
 
-The idea comes from history: neural networks started when people working on learning machines looked at neuroscience. Invenio looks for the next connection like that, and shows the papers and the reasoning behind each suggestion.
+Scientific knowledge is scattered across papers, datasets, patents and code repositories. Finding meaningful connections between these sources often requires hours of manual research, and promising research directions can be overlooked.
 
-## The five agents
+## What We Are Building
 
-| Agent | What it does |
-|---|---|
-| Problem | Finds what your topic is stuck on |
-| Scouts | Search up to 16 other fields for papers on the same problem |
-| Translator | Maps the other field's concepts onto yours, and says where the comparison breaks |
-| Predictor | Proposes the new field, a first experiment, and a result that would prove it wrong |
-| Skeptic | Throws out what the papers cannot carry |
+Invenio is a proposed AI research workspace that helps researchers connect information across scientific sources, explore related discoveries and identify possible research opportunities that conventional search may miss.
 
-The page shows each agent's reasoning while it works. Papers come from OpenAlex, Crossref, arXiv, Europe PMC and Wikipedia. When a source does not answer, the page says so; missing numbers are shown as unknown, never guessed.
-
-**Without an AI key** the agents follow fixed rules and make suggestions. **With a key** (Google Gemini or OpenAI, added in Settings) they write their own predictions.
-
-## The time test
-
-Pick a year and Invenio hides everything published later. If it still finds the field behind a real breakthrough, the evidence was there. The recorded score, without AI, is 5 of 6: it misses simulated annealing. The cases were picked by us, so read the score with care; the Time test page explains why.
+**Status:** Early development foundation; the complete research product has not been implemented.
 
 ## Run it on your computer
 
@@ -65,15 +53,3 @@ cd backend && pip install pytest && python -m pytest tests
 cd backend && python scripts/rediscovery.py   # the time test, uses the live paper sources
 cd frontend && npm run typecheck && npm run build
 ```
-
-## Where things are
-
-| Folder | Holds |
-|---|---|
-| `backend/app/cross_domain/` | The five agents, the paper search, the year limit and the time test |
-| `backend/app/routers/` | The API addresses |
-| `backend/tests/` | Backend tests |
-| `frontend/src/` | The website |
-| `docs/` | [API](./docs/API.md), [coding standards](./docs/CODING_STANDARDS.md), and the original long-term plan |
-
-The first plan for this project also included user accounts, PostgreSQL and Neo4j. Those are not built. `nitro/`, `shared/`, `backend/src/` and a few files in `backend/app/` are empty outlines from that plan.
